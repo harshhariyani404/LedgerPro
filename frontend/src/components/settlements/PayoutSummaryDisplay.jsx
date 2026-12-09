@@ -1,0 +1,76 @@
+import React from 'react';
+import { formatCurrency } from '../../utils/formatters';
+
+/** Renders who received/paid a settled amount (User Got vs Partners/Company Got). */
+export default function PayoutSummaryDisplay({ payoutSummary, settings, compact = false }) {
+  if (!payoutSummary || !payoutSummary.direction || Number(payoutSummary.settledAmount || 0) <= 0) {
+    return null;
+  }
+
+  const {
+    direction,
+    userGetsAmount = 0,
+    partnersTotalGetsAmount = 0,
+    companyGetsAmount = 0,
+    companyPaysAmount = 0,
+    partnerPayouts = [],
+  } = payoutSummary;
+
+  if (direction === 'PAY_TO_CLIENT') {
+    return (
+      <div className="space-y-1">
+        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
+          User Got {formatCurrency(userGetsAmount, settings)}
+        </span>
+        {!compact && partnerPayouts.length > 0 && (
+          <div className="flex flex-wrap gap-1 text-[10px] text-slate-500">
+            {partnerPayouts.map((pp, idx) => (
+              <span
+                key={`${pp.partnerId || pp.partnerName}-${idx}`}
+                className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800"
+              >
+                {pp.partnerName} paid {formatCurrency(pp.amount, settings)}
+              </span>
+            ))}
+            {companyPaysAmount > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                Company paid {formatCurrency(companyPaysAmount, settings)}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const totalReceived = Number((partnersTotalGetsAmount + companyGetsAmount).toFixed(2));
+  const headingLabel =
+    partnerPayouts.length > 0
+      ? `Partners Got ${formatCurrency(partnersTotalGetsAmount > 0 ? partnersTotalGetsAmount : totalReceived, settings)}`
+      : `Company Got ${formatCurrency(companyGetsAmount, settings)}`;
+
+  return (
+    <div className="space-y-1">
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F0FFF0] text-[#2E8B57] border border-[#8FBC8F] dark:bg-[#173526] dark:text-[#8FBC8F]">
+        {headingLabel}
+      </span>
+      {!compact && partnerPayouts.length > 0 && (
+        <div className="flex flex-wrap gap-1 text-[10px] text-slate-600 dark:text-slate-300">
+          {partnerPayouts.map((pp, idx) => (
+            <span
+              key={`${pp.partnerId || pp.partnerName}-${idx}`}
+              className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/60 dark:border-emerald-800/50"
+            >
+              {pp.partnerName}: {formatCurrency(pp.amount, settings)}
+            </span>
+          ))}
+          {companyGetsAmount > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+              Company: {formatCurrency(companyGetsAmount, settings)}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

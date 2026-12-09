@@ -1,0 +1,87 @@
+{
+  "name": "ledgerpro-desktop",
+  "version": "1.0.0",
+  "description": "Production-grade desktop application for client accounts, credit transactions, points, settlements, and company share management.",
+  "main": "electron/main.js",
+  "author": "LedgerPro",
+  "license": "MIT",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "csv-parse": "^5.6.0",
+    "decimal.js": "^10.4.3",
+    "dotenv": "^16.4.7",
+    "exceljs": "^4.4.0",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.9.5",
+    "morgan": "^1.10.0",
+    "multer": "^1.4.5-lts.1",
+    "pdfkit": "^0.16.0",
+    "zod": "^3.24.1"
+  },
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:electron": "wait-on http://127.0.0.1:5173 http://127.0.0.1:5050/api/health && cross-env NODE_ENV=development electron .",
+    "dev": "concurrently -k -n BACKEND,FRONTEND,ELECTRON -c cyan,green,yellow \"npm run dev:backend\" \"npm run dev:frontend\" \"npm run dev:electron\"",
+    "init:db": "npm --prefix backend run init:db",
+    "test:backend": "npm --prefix backend test",
+    "build:frontend": "npm --prefix frontend run build",
+    "build": "npm run build:frontend",
+    "pack": "npm run build:frontend && electron-builder --dir && node scripts/fix-asar-deps.js",
+    "dist": "npm run pack && electron-builder --prepackaged release/win-unpacked --win nsis"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron": "^33.3.1",
+    "electron-builder": "^25.1.8",
+    "wait-on": "^8.0.2"
+  },
+  "build": {
+    "appId": "com.ledgerpro.desktop",
+    "productName": "LedgerPro Account Manager",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "backend/**/*",
+      "!backend/tests/**",
+      "frontend/dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": ".env.example",
+        "to": ".env.example"
+      }
+    ],
+    "win": {
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}
