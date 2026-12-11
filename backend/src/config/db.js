@@ -48,7 +48,7 @@ async function connectDatabase(customUri) {
   dbState.connecting = true;
   try {
     await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 5000,
+      serverSelectionTimeoutMS: 15000,
       socketTimeoutMS: 45000,
     });
     dbState.connected = true;

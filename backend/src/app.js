@@ -20,17 +20,24 @@ function createApp() {
     })
   );
 
+  const extraCorsOrigins = (process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
   app.use(
     cors({
       origin(origin, callback) {
-        // Allow Electron file:// (null/undefined origin), local dev servers, and ngrok tunnels
+        // Allow Electron file:// (null/undefined origin), local dev servers, ngrok tunnels, and Vercel deployments
         if (
           !origin ||
           origin === 'null' ||
           origin.startsWith('http://127.0.0.1:') ||
           origin.startsWith('http://localhost:') ||
           origin.startsWith('file://') ||
-          /^https?:\/\/[a-z0-9-]+\.ngrok(-free)?\.(dev|app|io)(:\d+)?$/i.test(origin)
+          /^https?:\/\/[a-z0-9-]+\.ngrok(-free)?\.(dev|app|io)(:\d+)?$/i.test(origin) ||
+          /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin) ||
+          extraCorsOrigins.includes(origin)
         ) {
           return callback(null, true);
         }
