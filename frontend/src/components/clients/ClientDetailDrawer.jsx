@@ -4,7 +4,7 @@ import { X, Download } from 'lucide-react';
 import { api, downloadAuthenticatedFile, getApiErrorMessage } from '../../services/api';
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
-import { formatCurrency, formatDate, formatNumber } from '../../utils/formatters';
+import { formatCurrency, formatDate, formatNumber, areDifferentDates } from '../../utils/formatters';
 import StatusBadge from '../common/StatusBadge';
 import LoadingSpinner from '../common/LoadingSpinner';
 import EmptyState from '../common/EmptyState';
@@ -320,7 +320,12 @@ export default function ClientDetailDrawer({ clientId, onClose }) {
                         {settlementHistory.map((h) => (
                           <tr key={h._id}>
                             <td className="px-3 py-2.5 text-slate-500">
-                              {formatDate(h.settlementDate || h.createdAt, settings?.dateFormat)}
+                              <div>{formatDate(h.settlementDate || h.createdAt, settings?.dateFormat)}</div>
+                              {areDifferentDates(h.recordDate, h.settlementDate || h.createdAt) && (
+                                <div className="text-[10px] text-slate-400">
+                                  Record: {formatDate(h.recordDate, settings?.dateFormat)}
+                                </div>
+                              )}
                             </td>
                             <td className="px-3 py-2.5 text-right font-bold tabular-nums text-[#2E8B57]">
                               {formatCurrency(h.transactionAmount ?? h.settledAmount, settings)}

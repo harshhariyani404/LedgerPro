@@ -12,7 +12,7 @@ import {
 import { api, getApiErrorMessage } from '../services/api';
 import { useSettings } from '../context/SettingsContext';
 import { useToast } from '../context/ToastContext';
-import { toAutoMasterCode, sanitizeNumberInput } from '../utils/formatters';
+import { toAutoMasterCode } from '../utils/formatters';
 import Modal from '../components/common/Modal';
 import ConfirmDialog from '../components/common/ConfirmDialog';
 import EmptyState from '../components/common/EmptyState';
@@ -20,7 +20,7 @@ import EmptyState from '../components/common/EmptyState';
 const CATEGORIES = [
   { id: 'TYPE', label: 'Types', description: 'Game or category options (e.g., All Games, Individual Game)' },
   { id: 'ACCOUNT_TYPE', label: 'Account Types', description: 'Account tier designations (e.g., USER, ADMIN)' },
-  { id: 'SITE', label: 'Sites', description: 'Platforms or websites (e.g., ONS777)' },
+  { id: 'SITE', label: 'Sites', description: 'Upline / site names (e.g., ONS777, MARSHALL777)' },
   { id: 'REMARK', label: 'Remarks', description: 'Settlement and workflow statuses (e.g., SETTLE, PENDING, HOLD)' },
   { id: 'PAYMENT_METHOD', label: 'Payment Methods', description: 'Money or token receipt/payout methods (e.g., Cash, UPI, Bank, Token)' },
 ];
@@ -269,7 +269,6 @@ export default function MasterDataPage() {
                   <th className="px-5 py-3 text-left font-semibold">Order</th>
                   <th className="px-5 py-3 text-left font-semibold">Display Label</th>
                   <th className="px-5 py-3 text-left font-semibold">Code</th>
-                  <th className="px-5 py-3 text-right font-semibold">Percentage</th>
                   <th className="px-5 py-3 text-left font-semibold">Description</th>
                   <th className="px-5 py-3 text-center font-semibold">Status</th>
                   <th className="px-5 py-3 text-right font-semibold">Actions</th>
@@ -318,9 +317,6 @@ export default function MasterDataPage() {
                     </td>
                     <td className="px-5 py-3 font-mono text-xs text-slate-500 dark:text-slate-400">
                       {item.code}
-                    </td>
-                    <td className="px-5 py-3 text-right font-semibold tabular-nums text-slate-700 dark:text-slate-200">
-                      {item.percentage !== null && item.percentage !== undefined ? `${item.percentage}%` : '—'}
                     </td>
                     <td className="px-5 py-3 text-xs text-slate-500 dark:text-slate-400 max-w-xs truncate">
                       {item.description || '—'}
@@ -414,29 +410,6 @@ export default function MasterDataPage() {
               placeholder="e.g., ALL_GAMES"
               className="w-full px-3.5 py-2 text-sm font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#3CB371]"
             />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Percentage (%)
-            </label>
-            <div className="relative">
-              <input
-                type="text"
-                inputMode="decimal"
-                value={form.percentage}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    percentage: sanitizeNumberInput(e.target.value, { allowNegative: false }),
-                  })
-                }
-                placeholder="Optional (e.g., 10)"
-                className="w-full px-3.5 py-2 pr-8 text-sm font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#3CB371]"
-              />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
-                %
-              </span>
-            </div>
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">

@@ -28,6 +28,25 @@ const checkDuplicate = asyncHandler(async (req, res) => {
   });
 });
 
+const getRecordByUser = asyncHandler(async (req, res) => {
+  const existing = await recordService.findExistingUserRecord({
+    clientId: req.query.clientId || null,
+    username: req.query.username || '',
+  });
+  res.json({
+    success: true,
+    data: {
+      hasExisting: Boolean(existing),
+      existingRecord: existing || null,
+    },
+  });
+});
+
+const quickAdjust = asyncHandler(async (req, res) => {
+  const record = await recordService.quickAdjustRecord(req.params.id, req.body);
+  res.json({ success: true, data: record });
+});
+
 const createRecord = asyncHandler(async (req, res) => {
   const record = await recordService.createRecord(req.body);
   res.status(201).json({ success: true, data: record });
@@ -56,6 +75,8 @@ module.exports = {
   getRecord,
   calculatePreview,
   checkDuplicate,
+  getRecordByUser,
+  quickAdjust,
   createRecord,
   updateRecord,
   deleteRecord,

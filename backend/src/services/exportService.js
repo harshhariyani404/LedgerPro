@@ -26,10 +26,79 @@ function escapeCsvCell(value) {
   return str;
 }
 
+const { computeAmountPayTake } = require('./calculationEngine');
+
+function buildExportPartnerColumns(records) {
+  const map = new Map();
+  for (const r of records) {
+    const splits =
+      Array.isArray(r.partnerSplits) && r.partnerSplits.length > 0
+        ? r.partnerSplits
+        : r.partnerNameSnapshot
+        ? [
+            {
+              partnerNameSnapshot: r.partnerNameSnapshot,
+              sharePercentage: r.partnerSharePercentage || 0,
+              shareAmount: r.partnerShareAmount || 0,
+            },
+          ]
+        : [];
+    for (const sp of splits) {
+      const name = String(sp.partnerNameSnapshot || 'Partner').trim();
+      const key = `partner_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+      if (!map.has(key)) {
+        map.set(key, { key, name, pcts: new Set() });
+      }
+      map.get(key).pcts.add(Number(sp.sharePercentage || 0));
+    }
+  }
+  return Array.from(map.values()).map((col) => {
+    const pctList = Array.from(col.pcts);
+    const header =
+      pctList.length === 1
+        ? `${pctList[0]}% ${col.name.toUpperCase()}`
+        : `${col.name.toUpperCase()} SHARE`;
+    return { key: col.key, name: col.name, header };
+  });
+}
+
+function getPartnerSplitMap(record) {
+  const map = new Map();
+  const splits =
+    Array.isArray(record.partnerSplits) && record.partnerSplits.length > 0
+      ? record.partnerSplits
+      : record.partnerNameSnapshot
+      ? [
+          {
+            partnerNameSnapshot: record.partnerNameSnapshot,
+            shareAmount: record.partnerShareAmount || 0,
+          },
+        ]
+      : [];
+  for (const sp of splits) {
+    const name = String(sp.partnerNameSnapshot || 'Partner').trim();
+    const key = `partner_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+    map.set(key, Number(sp.shareAmount || 0));
+  }
+  return map;
+}
+
+function formatExportRemark(r) {
+  const parts = [r.remark || r.settlementStatus || 'PENDING'];
+  if (Number(r.settledAmount || 0) > 0) {
+    const methodPart = r.paymentMethod ? ` via ${r.paymentMethod}` : '';
+    parts.push(`Settled ${r.settledAmount}${methodPart}`);
+  }
+  if (r.notes) parts.push(r.notes);
+  return parts.join(' — ');
+}
+
 async function exportRecords({ format = 'xlsx', filters = {} } = {}) {
   const settings = await getOrCreateSettings();
   const query = buildRecordFilter(filters);
   const records = await Record.find(query).sort({ startDate: -1, _id: -1 }).lean();
+  const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
+  const partnerCols = buildExportPartnerColumns(records);
 
   await logActivity({
     action: 'DATA_EXPORTED',
@@ -40,53 +109,33 @@ async function exportRecords({ format = 'xlsx', filters = {} } = {}) {
 
   if (format === 'csv') {
     const headers = [
-      'Start Date',
-      'Username',
-      'Type',
-      'Account Type',
-      'Site',
-      'Total Credit',
-      'Available Points',
-      'Deposit',
-      'Withdraw',
-      'Final Points',
-      'Our Share (%)',
-      settings.defaultShareLabel || 'Our Share Amount',
-      'Partner',
-      'Partner Share (%)',
-      'Partner Share Amount',
-      'Payment Format',
-      'Payment Method',
-      'Remark',
-      'Settlement Status',
-      'Settled Amount',
-      'Notes',
+      'DATE',
+      'USER NAME',
+      'SITE',
+      'POINTS ADDED',
+      'WIN',
+      'LOSS',
+      'AVAILABLE POINTS',
+      (settings.defaultShareLabel || 'OUR SHARE').toUpperCase(),
+      ...partnerCols.map((c) => c.header),
+      'REMARK',
     ];
     const lines = [headers.map(escapeCsvCell).join(',')];
     for (const r of records) {
+      const fp = Number(r.finalPoints || 0);
+      const pMap = getPartnerSplitMap(r);
       lines.push(
         [
           formatDateValue(r.startDate, settings.dateFormat),
           r.username,
-          r.type,
-          r.accountType,
           r.site,
-          r.totalCredit,
-          r.availablePoints,
-          r.deposit || 0,
-          r.withdraw || 0,
-          r.finalPoints,
-          r.ourSharePercentage,
-          r.ourShareAmount,
-          r.partnerNameSnapshot || '',
-          r.partnerSharePercentage || 0,
-          r.partnerShareAmount || 0,
-          r.paymentFormat || '',
-          r.paymentMethod || '',
-          r.remark,
-          r.settlementStatus,
-          r.settledAmount,
-          r.notes || '',
+          r.totalCredit ?? 0,
+          fp > 0 ? fp : '',
+          fp < 0 ? Math.abs(fp) : '',
+          r.availablePoints ?? 0,
+          r.ourShareAmount ?? 0,
+          ...partnerCols.map((c) => (pMap.has(c.key) ? pMap.get(c.key) : 0)),
+          formatExportRemark(r),
         ]
           .map(escapeCsvCell)
           .join(',')
@@ -101,57 +150,82 @@ async function exportRecords({ format = 'xlsx', filters = {} } = {}) {
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = settings.companyName || 'LedgerPro';
-  const sheet = workbook.addWorksheet('Account Records');
+  const sheet = workbook.addWorksheet('Account Records', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
 
   sheet.columns = [
-    { header: 'Start Date', key: 'startDate', width: 14 },
-    { header: 'Username', key: 'username', width: 20 },
-    { header: 'Type', key: 'type', width: 18 },
-    { header: 'Account Type', key: 'accountType', width: 15 },
-    { header: 'Site', key: 'site', width: 16 },
-    { header: 'Total Credit', key: 'totalCredit', width: 16 },
-    { header: 'Available Points', key: 'availablePoints', width: 18 },
-    { header: 'Deposit', key: 'deposit', width: 14 },
-    { header: 'Withdraw', key: 'withdraw', width: 14 },
-    { header: 'Final Points', key: 'finalPoints', width: 16 },
-    { header: 'Our Share (%)', key: 'ourSharePercentage', width: 14 },
-    { header: settings.defaultShareLabel || 'Our Share Amount', key: 'ourShareAmount', width: 18 },
-    { header: 'Partner', key: 'partnerNameSnapshot', width: 16 },
-    { header: 'Partner Share (%)', key: 'partnerSharePercentage', width: 15 },
-    { header: 'Partner Share Amount', key: 'partnerShareAmount', width: 18 },
-    { header: 'Payment Format', key: 'paymentFormat', width: 14 },
-    { header: 'Payment Method', key: 'paymentMethod', width: 16 },
-    { header: 'Remark', key: 'remark', width: 14 },
-    { header: 'Settlement Status', key: 'settlementStatus', width: 16 },
-    { header: 'Settled Amount', key: 'settledAmount', width: 16 },
+    { header: 'DATE', key: 'startDate', width: 14 },
+    { header: 'USER NAME', key: 'username', width: 20 },
+    { header: 'SITE', key: 'site', width: 14 },
+    { header: 'POINTS ADDED', key: 'pointsAdded', width: 16 },
+    { header: 'WIN', key: 'win', width: 14 },
+    { header: 'LOSS', key: 'loss', width: 14 },
+    { header: 'AVAILABLE POINTS', key: 'availablePoints', width: 18 },
+    { header: (settings.defaultShareLabel || 'OUR SHARE').toUpperCase(), key: 'ourShareAmount', width: 16 },
+    ...partnerCols.map((c) => ({ header: c.header, key: c.key, width: 18 })),
+    { header: 'REMARK', key: 'remark', width: 36 },
   ];
 
-  sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
-  sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+  const headerRow = sheet.getRow(1);
+  headerRow.height = 24;
+  headerRow.eachCell((cell) => {
+    cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2B6CB0' } };
+    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFD1D5DB' } },
+      bottom: { style: 'thin', color: { argb: 'FFD1D5DB' } },
+      left: { style: 'thin', color: { argb: 'FFD1D5DB' } },
+      right: { style: 'thin', color: { argb: 'FFD1D5DB' } },
+    };
+  });
+
+  const thinBorder = {
+    top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+    bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+    left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+    right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+  };
 
   for (const r of records) {
-    sheet.addRow({
+    const fp = Number(r.finalPoints || 0);
+    const pMap = getPartnerSplitMap(r);
+    const rowData = {
       startDate: formatDateValue(r.startDate, settings.dateFormat),
       username: r.username,
-      type: r.type,
-      accountType: r.accountType,
       site: r.site,
-      totalCredit: r.totalCredit,
-      availablePoints: r.availablePoints,
-      deposit: r.deposit || 0,
-      withdraw: r.withdraw || 0,
-      finalPoints: r.finalPoints,
-      ourSharePercentage: r.ourSharePercentage,
-      ourShareAmount: r.ourShareAmount,
-      partnerNameSnapshot: r.partnerNameSnapshot || '',
-      partnerSharePercentage: r.partnerSharePercentage || 0,
-      partnerShareAmount: r.partnerShareAmount || 0,
-      paymentFormat: r.paymentFormat || '',
-      paymentMethod: r.paymentMethod || '',
-      remark: r.remark,
-      settlementStatus: r.settlementStatus,
-      settledAmount: r.settledAmount,
+      pointsAdded: Number(r.totalCredit || 0),
+      win: fp > 0 ? fp : '',
+      loss: fp < 0 ? Math.abs(fp) : '',
+      availablePoints: Number(r.availablePoints || 0),
+      ourShareAmount: Number(r.ourShareAmount || 0),
+      remark: formatExportRemark(r),
+    };
+    for (const c of partnerCols) {
+      rowData[c.key] = pMap.has(c.key) ? pMap.get(c.key) : 0;
+    }
+
+    const addedRow = sheet.addRow(rowData);
+    addedRow.eachCell({ includeEmpty: true }, (cell, colIdx) => {
+      cell.border = thinBorder;
+      cell.alignment = { vertical: 'middle', horizontal: colIdx <= 3 ? 'center' : 'right' };
+      cell.font = { size: 10 };
     });
+
+    const remarkCell = addedRow.getCell('remark');
+    remarkCell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    const baseDir = computeAmountPayTake(r.ourShareAmount || 0, convention, 'PENDING').direction;
+    if (baseDir === 'TAKE_FROM_CLIENT') {
+      remarkCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF22C55E' } };
+      remarkCell.font = { bold: true, size: 10, color: { argb: 'FF052E16' } };
+    } else if (baseDir === 'PAY_TO_CLIENT') {
+      remarkCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEF4444' } };
+      remarkCell.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+    } else if (r.settlementStatus === 'PENDING' || r.settlementStatus === 'HOLD') {
+      remarkCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF08A' } };
+      remarkCell.font = { bold: true, size: 10, color: { argb: 'FF713F12' } };
+    }
   }
 
   const buffer = await workbook.xlsx.writeBuffer();

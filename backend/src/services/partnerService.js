@@ -3,6 +3,9 @@ const Partner = require('../models/Partner');
 const Client = require('../models/Client');
 const Record = require('../models/Record');
 const PartnerTransfer = require('../models/PartnerTransfer');
+const Settlement = require('../models/Settlement');
+const MasterData = require('../models/MasterData');
+const { ensurePartnersForActiveSites } = require('./masterDataService');
 const { AppError } = require('../middleware/errorHandler');
 const { logActivity } = require('./activityLogService');
 const { getOrCreateSettings } = require('./settingsService');
@@ -59,7 +62,7 @@ async function listPartners({ search = '', status = 'active', page = 1, limit = 
   const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
   const partnerIds = partners.map((p) => p._id);
 
-  const [clients, records, transfers] = await Promise.all([
+  const [clients, records, transfers, settlements] = await Promise.all([
     Client.find({
       isDeleted: false,
       $or: [{ partner: { $in: partnerIds } }, { 'partners.partner': { $in: partnerIds } }],
@@ -78,6 +81,12 @@ async function listPartners({ search = '', status = 'active', page = 1, limit = 
       isDeleted: false,
       $or: [{ fromPartner: { $in: partnerIds } }, { toPartner: { $in: partnerIds } }],
     }).lean(),
+    Settlement.find({
+      newStatus: { $ne: 'CANCELLED' },
+      'partnerPayouts.partner': { $in: partnerIds },
+    })
+      .select('handledByPartner handledByPartnerName direction partnerPayouts paymentAmount newStatus')
+      .lean(),
   ]);
 
   const clientCountMap = new Map();
@@ -157,11 +166,29 @@ async function listPartners({ search = '', status = 'active', page = 1, limit = 
     }
   }
 
+  const histPartnerMap = new Map();
+  for (const s of settlements) {
+    for (const pp of s.partnerPayouts || []) {
+      const pid = String(pp.partner || '');
+      if (!pid) continue;
+      if (!histPartnerMap.has(pid)) histPartnerMap.set(pid, { got: 0, paid: 0 });
+      const b = histPartnerMap.get(pid);
+      if (pp.role === 'PARTNER_PAYS') b.paid += Number(pp.amount || 0);
+      else b.got += Number(pp.amount || 0);
+    }
+  }
+
   const items = partners.map((p) => {
     const pid = String(p._id);
     const st = ensureBucket(pid);
+    const hb = histPartnerMap.get(pid);
+    if (hb) {
+      st.gotFromClientsAmount = Number(Math.max(st.gotFromClientsAmount, hb.got).toFixed(2));
+      st.paidToClientsAmount = Number(Math.max(st.paidToClientsAmount, hb.paid).toFixed(2));
+      st.settledPartnerAmount = Number((st.gotFromClientsAmount + st.paidToClientsAmount).toFixed(2));
+    }
     const net = st.toPayClient - st.toTakeFromClient;
-    const interPartner = computeInterPartnerTransfers(records, pid, convention, transfers);
+    const interPartner = computeInterPartnerTransfers(records, pid, convention, transfers, settlements);
     const interPayTotal = interPartner.reduce((s, x) => s + x.toPayPartner, 0);
     const interReceiveTotal = interPartner.reduce((s, x) => s + x.toReceiveFromPartner, 0);
     const interNet = interPayTotal - interReceiveTotal;
@@ -197,11 +224,41 @@ async function listPartners({ search = '', status = 'active', page = 1, limit = 
   };
 }
 
-async function listActivePartnersForSelect() {
-  return Partner.find({ isDeleted: false, status: 'active' })
-    .sort({ partnerName: 1 })
-    .select('partnerName username')
-    .lean();
+async function listActivePartnersForSelect({ includeSites = false } = {}) {
+  if (includeSites) {
+    await ensurePartnersForActiveSites();
+    return Partner.find({ isDeleted: false, status: 'active' })
+      .sort({ partnerName: 1 })
+      .select('partnerName username')
+      .lean();
+  }
+
+  const [partners, sites] = await Promise.all([
+    Partner.find({ isDeleted: false, status: 'active' })
+      .sort({ partnerName: 1 })
+      .select('partnerName username')
+      .lean(),
+    MasterData.find({ category: 'SITE' }).select('label code').lean(),
+  ]);
+
+  const siteKeys = new Set();
+  for (const s of sites) {
+    const labelKey = String(s.label || '').trim().toLowerCase();
+    const codeKey = String(s.code || '').trim().toLowerCase();
+    if (labelKey) {
+      siteKeys.add(labelKey);
+      siteKeys.add(labelKey.replace(/\s+/g, '_'));
+    }
+    if (codeKey) {
+      siteKeys.add(codeKey);
+    }
+  }
+
+  return partners.filter((p) => {
+    const nameKey = String(p.partnerName || '').trim().toLowerCase();
+    const userKey = String(p.username || '').trim().toLowerCase();
+    return !siteKeys.has(nameKey) && !siteKeys.has(nameKey.replace(/\s+/g, '_')) && !siteKeys.has(userKey);
+  });
 }
 
 async function getPartnerById(id) {
@@ -220,7 +277,7 @@ async function getPartnerById(id) {
   const partnerIdObj = new mongoose.Types.ObjectId(id);
   const pidStr = String(id);
 
-  const [clients, records, transfers] = await Promise.all([
+  const [clients, records, transfers, settlements] = await Promise.all([
     Client.find({
       isDeleted: false,
       $or: [{ partner: partnerIdObj }, { 'partners.partner': partnerIdObj }],
@@ -239,6 +296,12 @@ async function getPartnerById(id) {
       $or: [{ fromPartner: partnerIdObj }, { toPartner: partnerIdObj }],
     })
       .sort({ transferDate: -1, createdAt: -1 })
+      .lean(),
+    Settlement.find({
+      newStatus: { $ne: 'CANCELLED' },
+      'partnerPayouts.partner': partnerIdObj,
+    })
+      .select('client username handledByPartner handledByPartnerName direction partnerPayouts paymentAmount newStatus')
       .lean(),
   ]);
 
@@ -335,6 +398,28 @@ async function getPartnerById(id) {
     });
   }
 
+  let histGotTotal = 0;
+  let histPaidTotal = 0;
+  for (const s of settlements) {
+    const pp = (s.partnerPayouts || []).find((x) => String(x.partner || '') === pidStr);
+    if (!pp) continue;
+    const amt = Number(pp.amount || 0);
+    if (pp.role === 'PARTNER_PAYS') histPaidTotal += amt;
+    else histGotTotal += amt;
+    const cKey = s.client ? String(s.client) : `unlinked:${s.username}`;
+    const cb = clientBreakdownMap.get(cKey);
+    if (cb) {
+      if (pp.role === 'PARTNER_PAYS') cb.paidAmount = Number((cb.paidAmount + amt).toFixed(2));
+      else cb.gotAmount = Number((cb.gotAmount + amt).toFixed(2));
+      cb.settledAmount = Number((cb.gotAmount + cb.paidAmount).toFixed(2));
+    }
+  }
+  totals.gotFromClientsAmount = Number(Math.max(totals.gotFromClientsAmount, histGotTotal).toFixed(2));
+  totals.paidToClientsAmount = Number(Math.max(totals.paidToClientsAmount, histPaidTotal).toFixed(2));
+  totals.settledPartnerAmount = Number(
+    (totals.gotFromClientsAmount + totals.paidToClientsAmount).toFixed(2)
+  );
+
   const clientBreakdown = Array.from(clientBreakdownMap.values()).map((cb) => {
     const net = cb.toPayClient - cb.toTakeFromClient;
     return {
@@ -345,7 +430,13 @@ async function getPartnerById(id) {
   });
 
   const netTotal = totals.toPayClient - totals.toTakeFromClient;
-  const interPartnerBalances = computeInterPartnerTransfers(records, pidStr, convention, transfers);
+  const interPartnerBalances = computeInterPartnerTransfers(
+    records,
+    pidStr,
+    convention,
+    transfers,
+    settlements
+  );
 
   return {
     partner,

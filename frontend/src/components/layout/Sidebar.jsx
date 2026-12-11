@@ -1,9 +1,7 @@
 import React from 'react';
 import {
-  LayoutDashboard,
   Table2,
   Users,
-  Layers,
   Landmark,
   BarChart3,
   Settings,
@@ -15,10 +13,8 @@ import { useSettings } from '../../context/SettingsContext';
 import { useAuth } from '../../context/AuthContext';
 
 export const NAV_ITEMS = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'records', label: 'Records', icon: Table2 },
+  { id: 'dashboard', label: 'Accounts', icon: Table2 },
   { id: 'clients', label: 'Clients & Partners', icon: Users },
-  { id: 'upline', label: 'Upline', icon: Layers },
   { id: 'settlements', label: 'Settlements', icon: Landmark },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'settings', label: 'Settings', icon: Settings },

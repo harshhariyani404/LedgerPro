@@ -8,10 +8,8 @@ import DbDisconnectedScreen from './components/common/DbDisconnectedScreen';
 import AppShell from './components/layout/AppShell';
 import LoginPage from './pages/LoginPage';
 import SetupAdminPage from './pages/SetupAdminPage';
-import DashboardPage from './pages/DashboardPage';
 import RecordsPage from './pages/RecordsPage';
 import ClientsAndPartnersPage from './pages/ClientsAndPartnersPage';
-import UplinePage from './pages/UplinePage';
 import SettlementsPage from './pages/SettlementsPage';
 import ReportsPage from './pages/ReportsPage';
 import SettingsHubPage from './pages/SettingsHubPage';
@@ -66,7 +64,7 @@ function MainRouter() {
 
   const handleGlobalSearch = (query) => {
     setGlobalSearch(query);
-    setActivePage('records');
+    setActivePage('dashboard');
   };
 
   return (
@@ -76,12 +74,12 @@ function MainRouter() {
       globalSearch={globalSearch}
       onGlobalSearch={handleGlobalSearch}
     >
-      {activePage === 'dashboard' && <DashboardPage onNavigate={handleNavigate} />}
-      {activePage === 'records' && <RecordsPage initialSearch={globalSearch} />}
+      {(activePage === 'dashboard' || activePage === 'records') && (
+        <RecordsPage initialSearch={globalSearch} />
+      )}
       {activePage === 'clients' && (
         <ClientsAndPartnersPage initialTab={clientsTab} onTabChange={setClientsTab} />
       )}
-      {activePage === 'upline' && <UplinePage />}
       {activePage === 'settlements' && <SettlementsPage />}
       {activePage === 'reports' && <ReportsPage />}
       {activePage === 'settings' && (

@@ -31,22 +31,22 @@ import SettlementActionModal from '../components/settlements/SettlementActionMod
 import PayoutSummaryDisplay from '../components/settlements/PayoutSummaryDisplay';
 
 const ALL_COLUMNS = [
-  { key: 'startDate', label: 'Start Date', defaultOn: true },
-  { key: 'username', label: 'Username', defaultOn: true },
-  { key: 'type', label: 'Type', defaultOn: false },
-  { key: 'accountType', label: 'Account Type', defaultOn: false },
+  { key: 'username', label: 'User Name', defaultOn: true },
   { key: 'site', label: 'Site', defaultOn: true },
-  { key: 'totalCredit', label: 'Total Credit', defaultOn: true },
-  { key: 'availablePoints', label: 'Available Points', defaultOn: true },
+  { key: 'totalCredit', label: 'CR (Given)', defaultOn: true },
+  { key: 'availablePoints', label: 'Current Pts', defaultOn: true },
+  { key: 'finalPoints', label: 'Client (P/L)', defaultOn: true },
+  { key: 'ourShareAmount', label: 'Our Share', defaultOn: false },
+  { key: 'partnerShareAmount', label: 'Partners (Pay / Get)', defaultOn: true },
+  { key: 'payTake', label: 'Pay / Take', defaultOn: true },
+  { key: 'remark', label: 'Status', defaultOn: true },
+  { key: 'accountType', label: 'Account Type', defaultOn: false },
+  { key: 'startDate', label: 'Last Date', defaultOn: false },
+  { key: 'type', label: 'Type', defaultOn: false },
   { key: 'deposit', label: 'Deposit', defaultOn: false },
   { key: 'withdraw', label: 'Withdraw', defaultOn: false },
-  { key: 'finalPoints', label: 'Final Points', defaultOn: true },
   { key: 'ourSharePercentage', label: 'Share %', defaultOn: false },
-  { key: 'ourShareAmount', label: 'Our Share', defaultOn: true },
-  { key: 'partnerShareAmount', label: 'Partner Share', defaultOn: true },
-  { key: 'payTake', label: 'Pay / Take', defaultOn: true },
   { key: 'paymentMethod', label: 'Method', defaultOn: false },
-  { key: 'remark', label: 'Remark', defaultOn: true },
 ];
 
 export default function RecordsPage({ initialSearch = '' }) {
@@ -78,7 +78,7 @@ export default function RecordsPage({ initialSearch = '' }) {
   const [sortBy, setSortBy] = useState('startDate');
   const [sortOrder, setSortOrder] = useState('desc');
   const [visibleColumns, setVisibleColumns] = useState(() => {
-    const saved = localStorage.getItem('ledgerpro_visible_cols_v2');
+    const saved = localStorage.getItem('ledgerpro_visible_cols_v4');
     if (saved) {
       try {
         return JSON.parse(saved);
@@ -97,7 +97,7 @@ export default function RecordsPage({ initialSearch = '' }) {
   const [formOpen, setFormOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState(null);
   const [importOpen, setImportOpen] = useState(false);
-  const [settlementRecord, setSettlementRecord] = useState(null);
+  const [settlementTarget, setSettlementTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -157,7 +157,7 @@ export default function RecordsPage({ initialSearch = '' }) {
           ? prev.filter((k) => k !== key)
           : prev
         : [...prev, key];
-      localStorage.setItem('ledgerpro_visible_cols_v2', JSON.stringify(next));
+      localStorage.setItem('ledgerpro_visible_cols_v4', JSON.stringify(next));
       return next;
     });
   };
@@ -314,6 +314,16 @@ export default function RecordsPage({ initialSearch = '' }) {
               )}
             </div>
 
+            <button
+              type="button"
+              onClick={() => handleExport('xlsx')}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+              title="Export Excel Sheet"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Excel
+            </button>
+
             {/* Export / Import Menu */}
             <div className="relative">
               <button
@@ -321,19 +331,11 @@ export default function RecordsPage({ initialSearch = '' }) {
                 onClick={() => setExportMenuOpen((o) => !o)}
                 className="px-3 py-1.5 rounded-xl border border-[#8FBC8F]/45 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-[#F0FFF0] flex items-center gap-1.5"
               >
-                <Download className="w-3.5 h-3.5" />
-                Export / Import
+                More
                 <ChevronDown className="w-3 h-3" />
               </button>
               {exportMenuOpen && (
                 <div className="absolute right-0 mt-2 w-44 bg-white dark:bg-[#0F2419] border border-[#8FBC8F]/40 rounded-2xl shadow-xl p-1.5 z-30 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => handleExport('xlsx')}
-                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F0FFF0] dark:hover:bg-[#173526] flex items-center gap-2"
-                  >
-                    <Download className="w-3.5 h-3.5 text-[#2E8B57]" /> Export Excel
-                  </button>
                   <button
                     type="button"
                     onClick={() => handleExport('csv')}
@@ -371,7 +373,7 @@ export default function RecordsPage({ initialSearch = '' }) {
               className="px-4 py-1.5 rounded-xl bg-[#3CB371] hover:bg-[#2E8B57] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
             >
               <Plus className="w-4 h-4" />
-              Add Record
+              Create Account
             </button>
           </div>
         </div>
@@ -468,33 +470,27 @@ export default function RecordsPage({ initialSearch = '' }) {
       {/* Compact 4-Metric Summary Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="bg-white dark:bg-[#0F2419] rounded-2xl border border-[#8FBC8F]/35 px-4 py-3">
-          <div className="text-[11px] text-slate-400">Total Credit</div>
-          <div className="text-base font-bold tabular-nums mt-0.5">
+          <div className="text-[11px] text-slate-400">Total Credit Given (CR)</div>
+          <div className="text-base font-bold tabular-nums mt-0.5 text-amber-600 dark:text-amber-400">
             {formatNumber(summary.totalCredit || 0, settings)}
           </div>
         </div>
         <div className="bg-white dark:bg-[#0F2419] rounded-2xl border border-[#8FBC8F]/35 px-4 py-3">
-          <div className="text-[11px] text-slate-400">Final Points</div>
-          <div
-            className={`text-base font-bold tabular-nums mt-0.5 ${
-              (summary.totalFinalPoints || 0) < 0 ? 'text-rose-600' : 'text-[#2E8B57] dark:text-[#8FBC8F]'
-            }`}
-          >
-            {formatNumber(summary.totalFinalPoints || 0, settings)}
+          <div className="text-[11px] text-slate-400">Current Points (pts)</div>
+          <div className="text-base font-bold tabular-nums mt-0.5">
+            {formatNumber(summary.totalAvailablePoints || 0, settings)}
           </div>
         </div>
         <div className="bg-white dark:bg-[#0F2419] rounded-2xl border border-[#8FBC8F]/35 px-4 py-3">
-          <div className="text-[11px] text-slate-400">{shareLabel}</div>
-          <div className="text-base font-bold tabular-nums mt-0.5 text-[#2E8B57] dark:text-white">
-            {formatCurrency(summary.totalOurShareAmount || 0, settings)}
+          <div className="text-[11px] text-slate-400">Need to Pay Users</div>
+          <div className="text-base font-bold tabular-nums mt-0.5 text-amber-600">
+            {formatCurrency(summary.totalToPayClient || 0, settings)}
           </div>
         </div>
-        <div className="bg-white dark:bg-[#0F2419] rounded-2xl border border-[#8FBC8F]/35 px-4 py-3">
-          <div className="text-[11px] text-slate-400">Pay / Take (Unsettled)</div>
-          <div className="text-xs font-bold tabular-nums mt-1 flex items-center gap-2">
-            <span className="text-amber-600">Pay {formatCurrency(summary.totalToPayClient || 0, settings)}</span>
-            <span className="text-slate-300">|</span>
-            <span className="text-[#2E8B57]">Take {formatCurrency(summary.totalToTakeFromClient || 0, settings)}</span>
+        <div className="bg-[#2E8B57] text-white rounded-2xl px-4 py-3 shadow-sm">
+          <div className="text-[11px] text-[#F0FFF0]/85">Need to Take From Users</div>
+          <div className="text-base font-bold tabular-nums mt-0.5">
+            {formatCurrency(summary.totalToTakeFromClient || 0, settings)}
           </div>
         </div>
       </div>
@@ -646,20 +642,28 @@ export default function RecordsPage({ initialSearch = '' }) {
                       <td className="px-3.5 py-3 whitespace-nowrap text-right tabular-nums">
                         {Array.isArray(r.partnerSplits) && r.partnerSplits.length > 0 ? (
                           <div className="space-y-0.5">
-                            {r.partnerSplits.map((sp, idx) => (
-                              <div key={`${sp.partner || idx}`} className="text-[11px]">
-                                <span className="text-slate-500">{sp.partnerNameSnapshot || 'Partner'}:</span>{' '}
-                                <span className="font-semibold text-[#2E8B57] dark:text-[#8FBC8F]">
-                                  {formatCurrency(sp.remainingShareAmount ?? sp.shareAmount ?? 0, settings)}
-                                </span>
-                                {sp.settledShareAmount > 0 && (
-                                  <span className="text-[10px] text-slate-400 ml-1">
-                                    ({r.payoutSummary?.direction === 'PAY_TO_CLIENT' ? 'Paid' : 'Got'}{' '}
-                                    {formatCurrency(sp.settledShareAmount, settings)})
-                                  </span>
-                                )}
-                              </div>
-                            ))}
+                            {r.partnerSplits.map((sp, idx) => {
+                              const dir = sp.payTake?.direction;
+                              const amt = sp.payTake?.amount ?? Math.abs(sp.remainingShareAmount ?? 0);
+                              return (
+                                <div key={`${sp.partner || idx}`} className="text-[11px]">
+                                  <span className="text-slate-500">
+                                    {sp.partnerNameSnapshot || 'Partner'} ({sp.sharePercentage}%):
+                                  </span>{' '}
+                                  {dir === 'PAY_TO_CLIENT' ? (
+                                    <span className="font-semibold text-amber-600">
+                                      Pays {formatCurrency(amt, settings)}
+                                    </span>
+                                  ) : dir === 'TAKE_FROM_CLIENT' ? (
+                                    <span className="font-semibold text-[#2E8B57] dark:text-[#8FBC8F]">
+                                      Gets {formatCurrency(amt, settings)}
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">0</span>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         ) : r.partnerNameSnapshot || r.partner?.partnerName ? (
                           <div>
@@ -717,7 +721,23 @@ export default function RecordsPage({ initialSearch = '' }) {
                       <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => setSettlementRecord(r)}
+                          onClick={() => setSettlementTarget({ record: r, actionType: 'D' })}
+                          title="Deposit / Settlement"
+                          className="w-6 h-6 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center justify-center"
+                        >
+                          D
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSettlementTarget({ record: r, actionType: 'W' })}
+                          title="Withdraw / Settlement"
+                          className="w-6 h-6 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold flex items-center justify-center"
+                        >
+                          W
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSettlementTarget({ record: r, actionType: null })}
                           title="Update Settlement"
                           className="p-1.5 rounded-lg text-slate-500 hover:text-[#2E8B57] hover:bg-[#F0FFF0]"
                         >
@@ -729,7 +749,7 @@ export default function RecordsPage({ initialSearch = '' }) {
                             setEditingRecord(r);
                             setFormOpen(true);
                           }}
-                          title="Edit"
+                          title="Edit User Record"
                           className="p-1.5 rounded-lg text-slate-500 hover:text-[#3CB371] hover:bg-[#F0FFF0]"
                         >
                           <Edit3 className="w-4 h-4" />
@@ -810,9 +830,10 @@ export default function RecordsPage({ initialSearch = '' }) {
       />
 
       <SettlementActionModal
-        open={Boolean(settlementRecord)}
-        onClose={() => setSettlementRecord(null)}
-        record={settlementRecord}
+        open={Boolean(settlementTarget?.record)}
+        onClose={() => setSettlementTarget(null)}
+        record={settlementTarget?.record || null}
+        actionType={settlementTarget?.actionType || null}
         onUpdated={fetchRecords}
       />
 

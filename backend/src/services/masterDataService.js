@@ -1,14 +1,17 @@
 const MasterData = require('../models/MasterData');
 const Record = require('../models/Record');
 const Client = require('../models/Client');
+const Partner = require('../models/Partner');
 const { AppError } = require('../middleware/errorHandler');
 const { logActivity } = require('./activityLogService');
 
 const INITIAL_MASTER_DATA = [
   { category: 'TYPE', label: 'All Games', code: 'ALL_GAMES', color: 'indigo', sortOrder: 1 },
   { category: 'TYPE', label: 'Individual Game', code: 'INDIVIDUAL_GAME', color: 'blue', sortOrder: 2 },
-  { category: 'ACCOUNT_TYPE', label: 'USER', code: 'USER', color: 'slate', sortOrder: 1 },
-  { category: 'ACCOUNT_TYPE', label: 'ADMIN', code: 'ADMIN', color: 'purple', sortOrder: 2 },
+  { category: 'ACCOUNT_TYPE', label: 'User', code: 'USER', color: 'slate', sortOrder: 1 },
+  { category: 'ACCOUNT_TYPE', label: 'Admin', code: 'ADMIN', color: 'purple', sortOrder: 2 },
+  { category: 'ACCOUNT_TYPE', label: 'Master', code: 'MASTER', color: 'indigo', sortOrder: 3 },
+  { category: 'ACCOUNT_TYPE', label: 'White Label', code: 'WHITE_LABEL', color: 'emerald', sortOrder: 4 },
   { category: 'SITE', label: 'ONS777', code: 'ONS777', color: 'blue', sortOrder: 1 },
   { category: 'REMARK', label: 'SETTLE', code: 'SETTLE', color: 'emerald', sortOrder: 1 },
   { category: 'REMARK', label: 'PENDING', code: 'PENDING', color: 'amber', sortOrder: 2 },
@@ -67,23 +70,85 @@ async function backfillDefaultPaymentSubOptions() {
   }
 }
 
+async function ensureAccountTypeDefaults() {
+  const desired = [
+    { code: 'USER', label: 'User', color: 'slate', sortOrder: 1 },
+    { code: 'ADMIN', label: 'Admin', color: 'purple', sortOrder: 2 },
+    { code: 'MASTER', label: 'Master', color: 'indigo', sortOrder: 3 },
+    { code: 'WHITE_LABEL', label: 'White Label', color: 'emerald', sortOrder: 4 },
+  ];
+  for (const item of desired) {
+    const existing = await MasterData.findOne({ category: 'ACCOUNT_TYPE', code: item.code });
+    if (!existing) {
+      await MasterData.create({ category: 'ACCOUNT_TYPE', ...item, isActive: true }).catch(() => {});
+    } else if (existing.label === item.code) {
+      existing.label = item.label;
+      await existing.save();
+    }
+  }
+}
+
+async function ensurePartnerForSiteLabel(siteLabel, siteCode = '') {
+  const label = String(siteLabel || '').trim();
+  if (!label) return null;
+  const normalizedUsername = (siteCode || label)
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '_');
+  const existing = await Partner.findOne({
+    isDeleted: false,
+    $or: [
+      { usernameNormalized: normalizedUsername },
+      { partnerName: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+    ],
+  }).lean();
+  if (existing) return existing;
+  try {
+    return await Partner.create({
+      partnerName: label,
+      username: (siteCode || label).trim().replace(/\s+/g, '_'),
+      status: 'active',
+    });
+  } catch {
+    return Partner.findOne({ isDeleted: false, usernameNormalized: normalizedUsername }).lean();
+  }
+}
+
+async function ensurePartnersForActiveSites() {
+  const sites = await MasterData.find({ category: 'SITE', isActive: true }).lean();
+  for (const site of sites) {
+    await ensurePartnerForSiteLabel(site.label, site.code);
+  }
+}
+
+let defaultsSyncedOnce = false;
+
 async function ensureDefaultMasterData() {
   const count = await MasterData.countDocuments();
   if (count === 0) {
     await MasterData.insertMany(INITIAL_MASTER_DATA, { ordered: false });
+    await ensurePartnersForActiveSites();
+    defaultsSyncedOnce = true;
     return true;
   }
   const paymentCount = await MasterData.countDocuments({ category: 'PAYMENT_METHOD' });
   if (paymentCount === 0) {
     const paymentDefaults = INITIAL_MASTER_DATA.filter((d) => d.category === 'PAYMENT_METHOD');
     await MasterData.insertMany(paymentDefaults, { ordered: false });
-    return true;
   }
-  await backfillDefaultPaymentSubOptions();
+  await Promise.all([
+    backfillDefaultPaymentSubOptions(),
+    ensureAccountTypeDefaults(),
+    ensurePartnersForActiveSites(),
+  ]);
+  defaultsSyncedOnce = true;
   return false;
 }
 
 async function listMasterData({ category, activeOnly = false } = {}) {
+  if (!defaultsSyncedOnce) {
+    await ensureDefaultMasterData();
+  }
   const query = {};
   if (category) query.category = category;
   if (activeOnly === true || activeOnly === 'true') query.isActive = true;
@@ -128,6 +193,10 @@ async function createMasterData(payload) {
     summary: `Added ${item.category} option "${item.label}"`,
     newValues: item.toObject(),
   });
+
+  if (item.category === 'SITE' && item.isActive) {
+    await ensurePartnerForSiteLabel(item.label, item.code);
+  }
 
   return item;
 }
@@ -252,6 +321,8 @@ async function deleteMasterData(id) {
 module.exports = {
   INITIAL_MASTER_DATA,
   ensureDefaultMasterData,
+  ensurePartnerForSiteLabel,
+  ensurePartnersForActiveSites,
   listMasterData,
   createMasterData,
   updateMasterData,

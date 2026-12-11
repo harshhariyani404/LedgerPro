@@ -3,7 +3,7 @@ import { CheckCircle2, Clock, History, Users, Plus, Table2 } from 'lucide-react'
 import { api, getApiErrorMessage } from '../services/api';
 import { useSettings } from '../context/SettingsContext';
 import { useToast } from '../context/ToastContext';
-import { formatCurrency, formatDate, formatDateTime, formatNumber } from '../utils/formatters';
+import { formatCurrency, formatDate, formatDateTime, formatNumber, areDifferentDates } from '../utils/formatters';
 import StatusBadge from '../components/common/StatusBadge';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import EmptyState from '../components/common/EmptyState';
@@ -189,7 +189,14 @@ export default function SettlementsPage() {
                 <tbody className="divide-y divide-[#8FBC8F]/20 dark:divide-[#1E3A2B]">
                   {pendingRecords.map((r) => (
                     <tr key={r._id} className="hover:bg-[#F0FFF0]/60 dark:hover:bg-[#142D20]/60">
-                      <td className="px-4 py-3 text-slate-500">{formatDate(r.startDate, settings?.dateFormat)}</td>
+                      <td className="px-4 py-3 text-slate-500">
+                        <div>{formatDate(r.startDate, settings?.dateFormat)}</div>
+                        {r.settledAt && areDifferentDates(r.settledAt, r.startDate) && (
+                          <div className="text-[10px] text-[#2E8B57] font-medium">
+                            Settled: {formatDate(r.settledAt, settings?.dateFormat)}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-3 font-semibold">{r.username}</td>
                       <td className="px-4 py-3">{r.site}</td>
                       <td className="px-4 py-3 text-right tabular-nums text-slate-600 dark:text-slate-300">
@@ -262,7 +269,14 @@ export default function SettlementsPage() {
                 <tbody className="divide-y divide-[#8FBC8F]/20 dark:divide-[#1E3A2B]">
                   {allRecords.map((r) => (
                     <tr key={r._id} className="hover:bg-[#F0FFF0]/60 dark:hover:bg-[#142D20]/60">
-                      <td className="px-4 py-3 text-slate-500">{formatDate(r.startDate, settings?.dateFormat)}</td>
+                      <td className="px-4 py-3 text-slate-500">
+                        <div>{formatDate(r.startDate, settings?.dateFormat)}</div>
+                        {r.settledAt && areDifferentDates(r.settledAt, r.startDate) && (
+                          <div className="text-[10px] text-[#2E8B57] font-medium">
+                            Settled: {formatDate(r.settledAt, settings?.dateFormat)}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-3 font-semibold">{r.username}</td>
                       <td className="px-4 py-3">{r.site}</td>
                       <td className="px-4 py-3 text-right tabular-nums text-slate-600 dark:text-slate-300">
@@ -396,7 +410,16 @@ export default function SettlementsPage() {
                 {history.map((h) => (
                   <tr key={h._id}>
                     <td className="px-4 py-3 text-slate-500">
-                      {formatDateTime(h.createdAt, settings?.dateFormat)}
+                      <div>
+                        {h.settlementDate
+                          ? formatDate(h.settlementDate, settings?.dateFormat)
+                          : formatDateTime(h.createdAt, settings?.dateFormat)}
+                      </div>
+                      {areDifferentDates(h.recordDate, h.settlementDate || h.createdAt) && (
+                        <div className="text-[10px] text-slate-400">
+                          Record: {formatDate(h.recordDate, settings?.dateFormat)}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 font-semibold">{h.username}</td>
                     <td className="px-4 py-3 text-center">

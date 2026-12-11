@@ -54,6 +54,13 @@ export function toInputDateValue(dateInput) {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+export function areDifferentDates(dateA, dateB) {
+  if (!dateA || !dateB) return false;
+  const a = toInputDateValue(dateA);
+  const b = toInputDateValue(dateB);
+  return Boolean(a && b && a !== b);
+}
+
 export function getStatusBadgeClass(statusOrRemark) {
   const key = String(statusOrRemark || '').trim().toUpperCase();
   if (key === 'SETTLE' || key === 'SETTLED' || key === 'ACTIVE') {

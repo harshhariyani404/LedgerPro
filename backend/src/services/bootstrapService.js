@@ -6,8 +6,10 @@ const DEFAULT_MASTER_DATA = [
   { category: 'TYPE', label: 'All Games', code: 'ALL_GAMES', color: 'indigo', sortOrder: 1 },
   { category: 'TYPE', label: 'Individual Game', code: 'INDIVIDUAL_GAME', color: 'blue', sortOrder: 2 },
   // Account Types
-  { category: 'ACCOUNT_TYPE', label: 'USER', code: 'USER', color: 'slate', sortOrder: 1 },
-  { category: 'ACCOUNT_TYPE', label: 'ADMIN', code: 'ADMIN', color: 'purple', sortOrder: 2 },
+  { category: 'ACCOUNT_TYPE', label: 'User', code: 'USER', color: 'slate', sortOrder: 1 },
+  { category: 'ACCOUNT_TYPE', label: 'Admin', code: 'ADMIN', color: 'purple', sortOrder: 2 },
+  { category: 'ACCOUNT_TYPE', label: 'Master', code: 'MASTER', color: 'indigo', sortOrder: 3 },
+  { category: 'ACCOUNT_TYPE', label: 'White Label', code: 'WHITE_LABEL', color: 'emerald', sortOrder: 4 },
   // Sites
   { category: 'SITE', label: 'ONS777', code: 'ONS777', color: 'blue', sortOrder: 1 },
   // Remarks / Settlement statuses

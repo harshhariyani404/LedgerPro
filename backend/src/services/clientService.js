@@ -11,6 +11,7 @@ const {
   computeAmountPayTake,
   computeRemainingRatio,
   buildSettlementPayoutSummary,
+  computeRecordPartnerTransfers,
   computeEqualPartnerSplitPercentages,
 } = require('./calculationEngine');
 
@@ -449,27 +450,39 @@ async function getClientById(id) {
       partnerNameSnapshot: h.record?.partnerNameSnapshot,
       partnerSharePercentage: h.record?.partnerSharePercentage,
       partnerShareAmount: h.record?.partnerShareAmount,
+      handledByPartner: h.handledByPartner,
+      handledByPartnerName: h.handledByPartnerName,
       payTakeConvention: convention,
       settlementStatus: h.newStatus,
     });
     const hasStoredPayouts = Array.isArray(h.partnerPayouts) && h.partnerPayouts.length > 0;
     const payoutSummary = hasStoredPayouts
-      ? {
-          direction: h.direction || derived.direction,
-          settledAmount: txAmount,
-          userGetsAmount: h.userGetsAmount ?? derived.userGetsAmount,
-          partnersTotalGetsAmount: h.partnersTotalGetsAmount ?? derived.partnersTotalGetsAmount,
-          partnersTotalPaysAmount: derived.partnersTotalPaysAmount,
-          companyGetsAmount: derived.companyGetsAmount,
-          companyPaysAmount: derived.companyPaysAmount,
-          partnerPayouts: h.partnerPayouts.map((pp) => ({
+      ? (() => {
+          const dir = h.direction || derived.direction;
+          const mappedPayouts = h.partnerPayouts.map((pp) => ({
             partnerId: pp.partner ? String(pp.partner) : null,
             partnerName: pp.partnerName || 'Partner',
             sharePercentage: pp.sharePercentage || 0,
             amount: pp.amount || 0,
             role: pp.role || 'PARTNER_GETS',
-          })),
-        }
+          }));
+          return {
+            direction: dir,
+            settledAmount: txAmount,
+            userGetsAmount: h.userGetsAmount ?? derived.userGetsAmount,
+            partnersTotalGetsAmount: h.partnersTotalGetsAmount ?? derived.partnersTotalGetsAmount,
+            partnersTotalPaysAmount: derived.partnersTotalPaysAmount,
+            companyGetsAmount: derived.companyGetsAmount,
+            companyPaysAmount: derived.companyPaysAmount,
+            partnerPayouts: mappedPayouts,
+            interPartnerTransfers: computeRecordPartnerTransfers({
+              partnerSplits: mappedPayouts,
+              handledByPartner: h.handledByPartner,
+              handledByPartnerName: h.handledByPartnerName,
+              direction: dir,
+            }),
+          };
+        })()
       : derived;
     return {
       ...h,
@@ -478,31 +491,96 @@ async function getClientById(id) {
     };
   });
 
+  // Merge historical settlements into totals and partnerBreakdown so running 1-row-per-user settlements stay reflected
+  let histSettledTotal = 0;
+  let histSettledToUser = 0;
+  let histSettledFromUser = 0;
+  const histPartnerMap = new Map();
+
+  for (const h of settlementHistory) {
+    if (h.newStatus === 'CANCELLED') continue;
+    const amt = Number(h.transactionAmount || 0);
+    if (amt <= 0) continue;
+    histSettledTotal += amt;
+    if (h.payoutSummary?.direction === 'PAY_TO_CLIENT') {
+      histSettledToUser += amt;
+    } else if (h.payoutSummary?.direction === 'TAKE_FROM_CLIENT') {
+      histSettledFromUser += amt;
+    }
+    for (const pp of h.payoutSummary?.partnerPayouts || []) {
+      const pid = pp.partnerId ? String(pp.partnerId) : '';
+      if (!pid) continue;
+      if (!histPartnerMap.has(pid)) {
+        histPartnerMap.set(pid, {
+          partnerId: pid,
+          partnerName: pp.partnerName || 'Partner',
+          gotAmount: 0,
+          paidAmount: 0,
+        });
+      }
+      const b = histPartnerMap.get(pid);
+      if (pp.role === 'PARTNER_PAYS') {
+        b.paidAmount += Number(pp.amount || 0);
+      } else {
+        b.gotAmount += Number(pp.amount || 0);
+      }
+    }
+  }
+
+  const mergedPartnerMap = new Map(partnerBreakdown.map((pb) => [String(pb.partnerId), { ...pb }]));
+  for (const [pid, hb] of histPartnerMap.entries()) {
+    if (!mergedPartnerMap.has(pid)) {
+      mergedPartnerMap.set(pid, {
+        partnerId: pid,
+        partnerName: hb.partnerName,
+        totalShareAmount: 0,
+        remainingShareAmount: 0,
+        settledAmount: 0,
+        gotAmount: 0,
+        paidAmount: 0,
+        toPayClient: 0,
+        toTakeFromClient: 0,
+        recordCount: 0,
+        netDirection: 'SETTLED',
+        netAmount: 0,
+      });
+    }
+    const pb = mergedPartnerMap.get(pid);
+    pb.gotAmount = Number(Math.max(pb.gotAmount || 0, hb.gotAmount).toFixed(2));
+    pb.paidAmount = Number(Math.max(pb.paidAmount || 0, hb.paidAmount).toFixed(2));
+    pb.settledAmount = Number((pb.gotAmount + pb.paidAmount).toFixed(2));
+  }
+
+  const baseTotals = totalsAgg[0] || {
+    totalRecords: 0,
+    totalCredit: 0,
+    totalAvailablePoints: 0,
+    totalDeposit: 0,
+    totalWithdraw: 0,
+    totalCasinoReport: 0,
+    totalSportReport: 0,
+    totalFinalPoints: 0,
+    totalOurShareAmount: 0,
+    totalPartnerShareAmount: 0,
+    totalSettledAmount: 0,
+    pendingCount: 0,
+    pendingShareAmount: 0,
+  };
+
   return {
     client: {
       ...client,
       attachedPartners: normalizeClientPartnersOutput(client),
     },
     totals: {
-      ...(totalsAgg[0] || {
-        totalRecords: 0,
-        totalCredit: 0,
-        totalAvailablePoints: 0,
-        totalDeposit: 0,
-        totalWithdraw: 0,
-        totalCasinoReport: 0,
-        totalSportReport: 0,
-        totalFinalPoints: 0,
-        totalOurShareAmount: 0,
-        totalPartnerShareAmount: 0,
-        totalSettledAmount: 0,
-        pendingCount: 0,
-        pendingShareAmount: 0,
-      }),
+      ...baseTotals,
       ...payTake,
+      totalSettledAmount: Number(Math.max(baseTotals.totalSettledAmount || 0, histSettledTotal).toFixed(2)),
+      settledToUser: Number(Math.max(payTake.settledToUser || 0, histSettledToUser).toFixed(2)),
+      settledFromUser: Number(Math.max(payTake.settledFromUser || 0, histSettledFromUser).toFixed(2)),
       remainingFinalPoints: remainingFinalPointsTotal,
     },
-    partnerBreakdown,
+    partnerBreakdown: Array.from(mergedPartnerMap.values()),
     records: enrichedRecords,
     settlementHistory,
   };

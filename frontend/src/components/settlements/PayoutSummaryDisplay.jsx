@@ -14,6 +14,7 @@ export default function PayoutSummaryDisplay({ payoutSummary, settings, compact 
     companyGetsAmount = 0,
     companyPaysAmount = 0,
     partnerPayouts = [],
+    interPartnerTransfers = [],
   } = payoutSummary;
 
   if (direction === 'PAY_TO_CLIENT') {
@@ -37,6 +38,18 @@ export default function PayoutSummaryDisplay({ payoutSummary, settings, compact 
                 Company paid {formatCurrency(companyPaysAmount, settings)}
               </span>
             )}
+          </div>
+        )}
+        {!compact && interPartnerTransfers.length > 0 && (
+          <div className="flex flex-wrap gap-1 text-[10px]">
+            {interPartnerTransfers.map((tr, idx) => (
+              <span
+                key={`${tr.fromPartnerId}-${tr.toPartnerId}-${idx}`}
+                className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800"
+              >
+                {tr.fromPartnerName} → pays {tr.toPartnerName} {formatCurrency(tr.amount, settings)}
+              </span>
+            ))}
           </div>
         )}
       </div>
@@ -69,6 +82,18 @@ export default function PayoutSummaryDisplay({ payoutSummary, settings, compact 
               Company: {formatCurrency(companyGetsAmount, settings)}
             </span>
           )}
+        </div>
+      )}
+      {!compact && interPartnerTransfers.length > 0 && (
+        <div className="flex flex-wrap gap-1 text-[10px]">
+          {interPartnerTransfers.map((tr, idx) => (
+            <span
+              key={`${tr.fromPartnerId}-${tr.toPartnerId}-${idx}`}
+              className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800"
+            >
+              {tr.fromPartnerName} → pays {tr.toPartnerName} {formatCurrency(tr.amount, settings)}
+            </span>
+          ))}
         </div>
       )}
     </div>

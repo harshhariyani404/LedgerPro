@@ -203,33 +203,14 @@ function calculateRecordValues(
     decimalPlaces
   );
 
-  let uplinePctDec;
-  if (
-    sitePercentage !== null &&
-    sitePercentage !== undefined &&
-    sitePercentage !== '' &&
-    Number.isFinite(Number(sitePercentage))
-  ) {
-    uplinePctDec = new Decimal(Number(sitePercentage));
-  } else {
-    uplinePctDec = Decimal.max(0, new Decimal(100).minus(sharePctDec));
-  }
-  const uplineAmountDec = applyRounding(
-    finalPointsDec.times(uplinePctDec).dividedBy(100),
-    roundingMode,
-    decimalPlaces
-  );
-
   const normalizedCredit = applyRounding(creditDec, roundingMode, decimalPlaces).toNumber();
   const normalizedAvailable = applyRounding(availableDec, roundingMode, decimalPlaces).toNumber();
   const normalizedSharePct = sharePctDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
   const normalizedPartnerPct = totalPartnerPctDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
-  const normalizedUplinePct = uplinePctDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
   const finalPoints = finalPointsDec.toNumber();
   const ourShareAmount = shareAmountDec.toNumber();
   const partnerShareAmount = applyRounding(totalPartnerAmtDec, roundingMode, decimalPlaces).toNumber();
   const netShareAmount = netShareDec.toNumber();
-  const uplineAmount = uplineAmountDec.toNumber();
 
   return {
     totalCredit: normalizedCredit,
@@ -241,9 +222,9 @@ function calculateRecordValues(
     partnerShareAmount,
     partnerSplits: computedSplits,
     netShareAmount,
-    uplinePercentage: normalizedUplinePct,
-    uplineAmount,
-    uplinePayTake: computeUplinePayTake(uplineAmount, payTakeConvention),
+    uplinePercentage: 0,
+    uplineAmount: 0,
+    uplinePayTake: { direction: 'SETTLED', amount: 0, remainingAmount: 0 },
     calculationSnapshot: {
       formula,
       roundingMode,
@@ -305,11 +286,68 @@ function computeEqualPartnerSplitPercentages(count, totalPercentage = 100) {
   return result;
 }
 
+function computeRecordPartnerTransfers({
+  partnerSplits = [],
+  handledByPartner = null,
+  handledByPartnerName = '',
+  direction = null,
+} = {}) {
+  const handlerId = handledByPartner?._id
+    ? String(handledByPartner._id)
+    : handledByPartner
+    ? String(handledByPartner)
+    : '';
+  if (!handlerId || !direction || !Array.isArray(partnerSplits) || partnerSplits.length < 2) {
+    return [];
+  }
+  const handlerSplit = partnerSplits.find(
+    (sp) => String(sp.partnerId || sp.partner?._id || sp.partner || '') === handlerId
+  );
+  const resolvedHandlerName =
+    handledByPartnerName ||
+    handlerSplit?.partnerName ||
+    handlerSplit?.partnerNameSnapshot ||
+    'Partner';
+
+  const transfers = [];
+  for (const sp of partnerSplits) {
+    const pid = String(sp.partnerId || sp.partner?._id || sp.partner || '');
+    if (!pid || pid === handlerId) continue;
+    const pname = sp.partnerName || sp.partnerNameSnapshot || sp.partner?.partnerName || 'Partner';
+    const amt = Number(
+      Math.abs(
+        sp.amount !== undefined ? sp.amount : sp.remainingShareAmount !== undefined ? sp.remainingShareAmount : sp.shareAmount || 0
+      ).toFixed(2)
+    );
+    if (amt < 0.01) continue;
+
+    if (direction === 'TAKE_FROM_CLIENT') {
+      transfers.push({
+        fromPartnerId: handlerId,
+        fromPartnerName: resolvedHandlerName,
+        toPartnerId: pid,
+        toPartnerName: pname,
+        amount: amt,
+      });
+    } else if (direction === 'PAY_TO_CLIENT') {
+      transfers.push({
+        fromPartnerId: pid,
+        fromPartnerName: pname,
+        toPartnerId: handlerId,
+        toPartnerName: resolvedHandlerName,
+        amount: amt,
+      });
+    }
+  }
+  return transfers;
+}
+
 function computeInterPartnerTransfers(
   records,
   targetPartnerId,
   payTakeConvention = 'POSITIVE_PAY_TO_CLIENT',
-  partnerTransfers = []
+  partnerTransfers = [],
+  settlements = []
 ) {
   const targetId = String(targetPartnerId);
   const map = new Map();
@@ -331,33 +369,29 @@ function computeInterPartnerTransfers(
     return map.get(otherId);
   };
 
-  for (const r of records) {
-    if (!r || r.settlementStatus === 'CANCELLED') continue;
-    const splits = Array.isArray(r.partnerSplits) ? r.partnerSplits : [];
-    if (splits.length < 2) continue;
+  // Inter-partner payables are counted ONLY after settlement (from persisted Settlement history + PartnerTransfers),
+  // never from unsettled PENDING/HOLD records.
+  for (const s of settlements || []) {
+    if (!s || s.newStatus === 'CANCELLED') continue;
+    const handlerId = s.handledByPartner ? String(s.handledByPartner?._id || s.handledByPartner) : null;
+    const payouts = Array.isArray(s.partnerPayouts) ? s.partnerPayouts : [];
+    if (!handlerId || payouts.length < 2 || !s.direction) continue;
 
-    const targetSplit = splits.find((sp) => String(sp.partner?._id || sp.partner) === targetId);
-    if (!targetSplit) continue;
+    const targetPayout = payouts.find((pp) => String(pp.partner?._id || pp.partner || '') === targetId);
+    if (!targetPayout) continue;
 
-    const handlerId = r.handledByPartner ? String(r.handledByPartner?._id || r.handledByPartner) : null;
-
-    for (const other of splits) {
+    for (const other of payouts) {
       const otherId = String(other.partner?._id || other.partner || '');
       if (!otherId || otherId === targetId) continue;
 
-      const bucket = ensureBucket(otherId, other.partnerNameSnapshot || other.partner?.partnerName || 'Partner');
+      const bucket = ensureBucket(otherId, other.partnerName || 'Partner');
       bucket.sharedRecords += 1;
-      bucket.thisPartnerShareTotal += Number(targetSplit.shareAmount || 0);
-      bucket.otherPartnerShareTotal += Number(other.shareAmount || 0);
-
       if (handlerId === targetId) {
-        const pt = computeAmountPayTake(other.shareAmount, payTakeConvention, 'PENDING');
-        if (pt.direction === 'TAKE_FROM_CLIENT') bucket.toPayPartner += pt.amount;
-        if (pt.direction === 'PAY_TO_CLIENT') bucket.toReceiveFromPartner += pt.amount;
+        if (s.direction === 'TAKE_FROM_CLIENT') bucket.toPayPartner += Number(other.amount || 0);
+        if (s.direction === 'PAY_TO_CLIENT') bucket.toReceiveFromPartner += Number(other.amount || 0);
       } else if (handlerId === otherId) {
-        const pt = computeAmountPayTake(targetSplit.shareAmount, payTakeConvention, 'PENDING');
-        if (pt.direction === 'TAKE_FROM_CLIENT') bucket.toReceiveFromPartner += pt.amount;
-        if (pt.direction === 'PAY_TO_CLIENT') bucket.toPayPartner += pt.amount;
+        if (s.direction === 'TAKE_FROM_CLIENT') bucket.toReceiveFromPartner += Number(targetPayout.amount || 0);
+        if (s.direction === 'PAY_TO_CLIENT') bucket.toPayPartner += Number(targetPayout.amount || 0);
       }
     }
   }
@@ -410,6 +444,8 @@ function buildSettlementPayoutSummary({
   partnerNameSnapshot = '',
   partnerSharePercentage = 0,
   partnerShareAmount = 0,
+  handledByPartner = null,
+  handledByPartnerName = '',
   payTakeConvention = 'POSITIVE_PAY_TO_CLIENT',
   settlementStatus = 'PENDING',
 } = {}) {
@@ -493,6 +529,12 @@ function buildSettlementPayoutSummary({
     companyGetsAmount: direction === 'TAKE_FROM_CLIENT' ? companyAmt : 0,
     companyPaysAmount: direction === 'PAY_TO_CLIENT' ? companyAmt : 0,
     partnerPayouts,
+    interPartnerTransfers: computeRecordPartnerTransfers({
+      partnerSplits: partnerPayouts,
+      handledByPartner,
+      handledByPartnerName,
+      direction,
+    }),
   };
 }
 
@@ -513,6 +555,7 @@ module.exports = {
   computeUplinePayTake,
   computeEqualPartnerSplitPercentages,
   computeInterPartnerTransfers,
+  computeRecordPartnerTransfers,
   buildSettlementPayoutSummary,
   mapRemarkToSettlementStatus,
   applyRounding,

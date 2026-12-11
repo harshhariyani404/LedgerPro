@@ -6,8 +6,9 @@ const listPartners = asyncHandler(async (req, res) => {
   res.json({ success: true, data });
 });
 
-const listPartnerOptions = asyncHandler(async (_req, res) => {
-  const partners = await partnerService.listActivePartnersForSelect();
+const listPartnerOptions = asyncHandler(async (req, res) => {
+  const includeSites = req.query.includeSites === 'true' || req.query.includeSites === true;
+  const partners = await partnerService.listActivePartnersForSelect({ includeSites });
   res.json({ success: true, data: partners });
 });
 

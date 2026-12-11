@@ -3,6 +3,7 @@ const Record = require('../models/Record');
 const Client = require('../models/Client');
 const Partner = require('../models/Partner');
 const ActivityLog = require('../models/ActivityLog');
+const Settlement = require('../models/Settlement');
 const { getOrCreateSettings } = require('./settingsService');
 const { computeRecordPayTake } = require('./calculationEngine');
 
@@ -42,6 +43,7 @@ async function getDashboardData({ startDate, endDate, clientId, site } = {}) {
     shareDistribution,
     recentTransactions,
     recentActivities,
+    settlementTotalsAgg,
   ] = await Promise.all([
     Record.aggregate([
       { $match: match },
@@ -143,6 +145,10 @@ async function getDashboardData({ startDate, endDate, clientId, site } = {}) {
       .limit(8)
       .lean(),
     ActivityLog.find().sort({ createdAt: -1 }).limit(10).lean(),
+    Settlement.aggregate([
+      { $match: { newStatus: { $ne: 'CANCELLED' }, paymentAmount: { $gt: 0 } } },
+      { $group: { _id: null, totalSettledAmount: { $sum: '$paymentAmount' } } },
+    ]),
   ]);
 
   let totalToPayClient = 0;
@@ -183,7 +189,10 @@ async function getDashboardData({ startDate, endDate, clientId, site } = {}) {
       totalFinalPoints: kpis.totalFinalPoints,
       totalOurShareAmount: kpis.totalOurShareAmount,
       totalPartnerShareAmount: kpis.totalPartnerShareAmount,
-      totalSettledAmount: kpis.totalSettledAmount,
+      totalSettledAmount: Math.max(
+        kpis.totalSettledAmount || 0,
+        settlementTotalsAgg[0]?.totalSettledAmount || 0
+      ),
       pendingSettlementAmount: kpis.pendingSettlementAmount,
       pendingSettlementCount: kpis.pendingSettlementCount,
       totalToPayClient,

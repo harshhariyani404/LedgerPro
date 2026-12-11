@@ -13,6 +13,7 @@ const {
   computeRecordPayTake,
   computeAmountPayTake,
   buildSettlementPayoutSummary,
+  computeRecordPartnerTransfers,
   computeEqualPartnerSplitPercentages,
 } = require('./calculationEngine');
 
@@ -168,6 +169,15 @@ function computeSettlementTransition(record, payload = {}) {
   };
 }
 
+function parseOptionalDate(val) {
+  if (!val) return null;
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) {
+    throw new AppError('Invalid record created date.', 400);
+  }
+  return d;
+}
+
 async function updateSettlementStatus(recordId, payload) {
   if (!mongoose.Types.ObjectId.isValid(recordId)) {
     throw new AppError('Invalid record ID.', 400);
@@ -181,12 +191,20 @@ async function updateSettlementStatus(recordId, payload) {
   const previousStatus = record.settlementStatus;
   const previousSettledAmount = record.settledAmount;
   const previousTotalCredit = record.totalCredit;
+  const previousAvailablePoints = record.availablePoints;
   const settlementDate = payload.settlementDate ? new Date(payload.settlementDate) : new Date();
   if (Number.isNaN(settlementDate.getTime())) {
     throw new AppError('Invalid settlement date.', 400);
   }
+  const recordDate = parseOptionalDate(payload.recordCreatedDate);
 
-  const transition = computeSettlementTransition(record, payload);
+  const settings = await getOrCreateSettings();
+  const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
+  const expectedBefore = Number(record.ourShareAmount || 0);
+  const absExpectedBefore = Math.abs(expectedBefore);
+  const prevSettledBefore = Math.abs(Number(record.settledAmount || 0));
+  const basePtBefore = computeAmountPayTake(expectedBefore, convention, 'PENDING');
+  const baseDirBefore = basePtBefore.direction === 'SETTLED' ? null : basePtBefore.direction;
 
   let handledByDoc = undefined;
   if (payload.handledByPartnerId !== undefined) {
@@ -203,51 +221,137 @@ async function updateSettlementStatus(recordId, payload) {
     }
   }
 
-  record.settlementStatus = transition.nextStatus;
-  record.settledAmount = transition.nextSettledAmount;
-  record.originalTotalCredit = transition.originalTotalCredit;
-  record.totalCredit = transition.nextTotalCredit;
-  record.creditSettledReduction = transition.nextCreditReduction;
-  record.paymentFormat = payload.paymentFormat !== undefined ? payload.paymentFormat : record.paymentFormat;
-  record.paymentMethod = payload.paymentMethod !== undefined ? payload.paymentMethod.trim() : record.paymentMethod;
-  if (handledByDoc !== undefined) {
-    record.handledByPartner = handledByDoc ? handledByDoc._id : null;
-    record.handledByPartnerName = handledByDoc ? handledByDoc.partnerName : '';
-  }
-  record.settledAt = transition.nextStatus === 'SETTLED' ? settlementDate : null;
-  record.settlementNotes = payload.notes || '';
+  const transition = computeSettlementTransition(record, payload);
+  const paymentNow =
+    payload.status === 'CANCELLED'
+      ? 0
+      : transition.paymentAmountNow > 0
+      ? transition.paymentAmountNow
+      : payload.status === 'SETTLED' && prevSettledBefore === 0
+      ? absExpectedBefore
+      : 0;
 
-  if (payload.updateRecordRemark !== false) {
-    record.remark = transition.nextStatus === 'SETTLED' ? 'SETTLE' : transition.nextStatus;
-  }
-
-  await record.save();
-
-  const settings = await getOrCreateSettings();
-  const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
   const payout = buildSettlementPayoutSummary({
-    expectedShareAmount: record.ourShareAmount,
-    settlementAmount: transition.paymentAmountNow > 0 ? transition.paymentAmountNow : transition.nextSettledAmount,
+    expectedShareAmount: expectedBefore,
+    settlementAmount: paymentNow > 0 ? paymentNow : transition.nextSettledAmount,
     partnerSplits: record.partnerSplits,
     partner: record.partner,
     partnerNameSnapshot: record.partnerNameSnapshot,
     partnerSharePercentage: record.partnerSharePercentage,
     partnerShareAmount: record.partnerShareAmount,
     payTakeConvention: convention,
-    settlementStatus: transition.nextStatus,
+    settlementStatus: payload.status === 'CANCELLED' ? 'CANCELLED' : 'SETTLED',
   });
+
+  let finalNextStatus = transition.nextStatus;
+  let finalSettledOnRecord = transition.nextSettledAmount;
+  let creditDeductedNow = transition.creditDeductedNow;
+
+  if (payload.deductFromCredit !== false && paymentNow > 0 && baseDirBefore) {
+    const applyAmt = Math.min(paymentNow, Math.max(0, absExpectedBefore - prevSettledBefore) || paymentNow);
+    creditDeductedNow = applyAmt;
+    const formula = settings?.calculationConfig?.finalPointsFormula || 'AVAILABLE_MINUS_CREDIT';
+    const expectedSign = expectedBefore >= 0 ? 1 : -1;
+    // Keep CR (totalCredit) intact and move availablePoints (Current Pts) back toward CR:
+    // - If client lost (e.g. -100,000) and paid 100,000 -> revive +100,000 tokens in Current Pts (e.g. 400,000 -> 500,000)
+    // - If client won (e.g. +100,000) and got paid 100,000 -> deduct 100,000 winning tokens from Current Pts (600,000 -> 500,000)
+    const availableDelta =
+      formula === 'CREDIT_MINUS_AVAILABLE'
+        ? expectedSign * applyAmt
+        : -expectedSign * applyAmt;
+
+    record.availablePoints = new Decimal(record.availablePoints || 0)
+      .plus(availableDelta)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+      .toNumber();
+
+    const splitInputs =
+      Array.isArray(record.partnerSplits) && record.partnerSplits.length > 0
+        ? record.partnerSplits.map((sp) => ({
+            partnerId: sp.partner,
+            partnerName: sp.partnerNameSnapshot || '',
+            sharePercentage: sp.sharePercentage || 0,
+          }))
+        : record.partner
+        ? [
+            {
+              partnerId: record.partner,
+              partnerName: record.partnerNameSnapshot || '',
+              sharePercentage: record.partnerSharePercentage || 100,
+            },
+          ]
+        : [];
+
+    const recalc = calculateRecordAmounts(
+      {
+        totalCredit: record.totalCredit,
+        availablePoints: record.availablePoints,
+        deposit: record.deposit || 0,
+        withdraw: record.withdraw || 0,
+        ourSharePercentage: record.ourSharePercentage,
+        partnerSplits: splitInputs,
+        sitePercentage: 0,
+      },
+      settings.calculationConfig
+    );
+
+    record.finalPoints = recalc.finalPoints;
+    record.ourShareAmount = recalc.ourShareAmount;
+    record.partnerShareAmount = recalc.partnerShareAmount;
+    record.partnerSplits = recalc.partnerSplits.map((sp) => ({
+      partner: sp.partnerId,
+      partnerNameSnapshot: sp.partnerName,
+      sharePercentage: sp.sharePercentage,
+      shareAmount: sp.shareAmount,
+    }));
+    record.netShareAmount = recalc.netShareAmount;
+    record.uplinePercentage = 0;
+    record.uplineAmount = 0;
+    record.calculationSnapshot = recalc.calculationSnapshot;
+    record.originalTotalCredit = record.totalCredit;
+    record.creditSettledReduction = 0;
+    finalSettledOnRecord = 0;
+    finalNextStatus =
+      Math.abs(recalc.ourShareAmount || 0) < 0.01
+        ? 'SETTLED'
+        : payload.status === 'HOLD'
+        ? 'HOLD'
+        : 'PENDING';
+  } else {
+    record.originalTotalCredit = transition.originalTotalCredit;
+    record.totalCredit = transition.nextTotalCredit;
+    record.creditSettledReduction = transition.nextCreditReduction;
+  }
+
+  record.settlementStatus = finalNextStatus;
+  record.settledAmount = finalSettledOnRecord;
+  record.paymentFormat = payload.paymentFormat !== undefined ? payload.paymentFormat : record.paymentFormat;
+  record.paymentMethod = payload.paymentMethod !== undefined ? payload.paymentMethod.trim() : record.paymentMethod;
+  if (handledByDoc !== undefined) {
+    record.handledByPartner = handledByDoc ? handledByDoc._id : null;
+    record.handledByPartnerName = handledByDoc ? handledByDoc.partnerName : '';
+  }
+  record.settledAt = finalNextStatus === 'SETTLED' ? settlementDate : null;
+  record.settlementNotes = payload.notes || '';
+
+  if (payload.updateRecordRemark !== false) {
+    record.remark = finalNextStatus === 'SETTLED' ? 'SETTLE' : finalNextStatus;
+  }
+
+  await record.save();
 
   const historyEntry = await Settlement.create({
     record: record._id,
     client: record.client,
     username: record.username,
     previousStatus,
-    newStatus: transition.nextStatus,
+    newStatus: finalNextStatus,
     settlementDate,
-    expectedShareAmount: record.ourShareAmount,
-    settledAmount: transition.nextSettledAmount,
-    paymentAmount: transition.paymentAmountNow,
-    creditDeductedAmount: transition.creditDeductedNow,
+    recordDate,
+    expectedShareAmount: expectedBefore,
+    settledAmount: paymentNow > 0 ? paymentNow : finalSettledOnRecord,
+    paymentAmount: paymentNow,
+    creditDeductedAmount: creditDeductedNow,
     direction: payout.direction || '',
     userGetsAmount: payout.userGetsAmount || 0,
     partnersTotalGetsAmount: payout.partnersTotalGetsAmount || 0,
@@ -269,16 +373,18 @@ async function updateSettlementStatus(recordId, payload) {
     action: 'SETTLEMENT_UPDATED',
     entityType: 'Settlement',
     entityId: record._id,
-    summary: `Settlement changed for "${record.username}": ${previousStatus} -> ${transition.nextStatus} (Settled: ${transition.nextSettledAmount}, Credit: ${transition.nextTotalCredit})`,
+    summary: `Settled ${paymentNow} for "${record.username}" -> ${finalNextStatus} (CR: ${record.totalCredit}, Avail: ${record.availablePoints})`,
     previousValues: {
       settlementStatus: previousStatus,
       settledAmount: previousSettledAmount,
       totalCredit: previousTotalCredit,
+      availablePoints: previousAvailablePoints,
     },
     newValues: {
-      settlementStatus: transition.nextStatus,
-      settledAmount: transition.nextSettledAmount,
-      totalCredit: transition.nextTotalCredit,
+      settlementStatus: finalNextStatus,
+      paymentAmount: paymentNow,
+      totalCredit: record.totalCredit,
+      availablePoints: record.availablePoints,
       settlementDate,
       notes: payload.notes || '',
     },
@@ -348,22 +454,32 @@ async function getSettlementHistory(query = {}) {
     });
     const hasStoredPayouts = Array.isArray(h.partnerPayouts) && h.partnerPayouts.length > 0;
     const payoutSummary = hasStoredPayouts
-      ? {
-          direction: h.direction || derived.direction,
-          settledAmount: txAmount,
-          userGetsAmount: h.userGetsAmount ?? derived.userGetsAmount,
-          partnersTotalGetsAmount: h.partnersTotalGetsAmount ?? derived.partnersTotalGetsAmount,
-          partnersTotalPaysAmount: derived.partnersTotalPaysAmount,
-          companyGetsAmount: derived.companyGetsAmount,
-          companyPaysAmount: derived.companyPaysAmount,
-          partnerPayouts: h.partnerPayouts.map((pp) => ({
+      ? (() => {
+          const dir = h.direction || derived.direction;
+          const mappedPayouts = h.partnerPayouts.map((pp) => ({
             partnerId: pp.partner ? String(pp.partner) : null,
             partnerName: pp.partnerName || 'Partner',
             sharePercentage: pp.sharePercentage || 0,
             amount: pp.amount || 0,
             role: pp.role || 'PARTNER_GETS',
-          })),
-        }
+          }));
+          return {
+            direction: dir,
+            settledAmount: txAmount,
+            userGetsAmount: h.userGetsAmount ?? derived.userGetsAmount,
+            partnersTotalGetsAmount: h.partnersTotalGetsAmount ?? derived.partnersTotalGetsAmount,
+            partnersTotalPaysAmount: derived.partnersTotalPaysAmount,
+            companyGetsAmount: derived.companyGetsAmount,
+            companyPaysAmount: derived.companyPaysAmount,
+            partnerPayouts: mappedPayouts,
+            interPartnerTransfers: computeRecordPartnerTransfers({
+              partnerSplits: mappedPayouts,
+              handledByPartner: h.handledByPartner,
+              handledByPartnerName: h.handledByPartnerName,
+              direction: dir,
+            }),
+          };
+        })()
       : derived;
     return {
       ...h,
@@ -446,104 +562,142 @@ async function getSettlementOverview(query = {}) {
   const settings = await getOrCreateSettings();
   const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
 
-  const [statusBreakdown, clientWise, dateWise, pendingRecords, allRecordsForPayTake, paymentMethodBreakdown] =
-    await Promise.all([
-      Record.aggregate([
-        { $match: match },
-        {
-          $group: {
-            _id: '$settlementStatus',
-            count: { $sum: 1 },
-            shareAmount: { $sum: '$ourShareAmount' },
-            settledAmount: { $sum: '$settledAmount' },
-          },
+  const settlementMatch = { newStatus: { $ne: 'CANCELLED' } };
+  if (query.startDate || query.endDate) {
+    settlementMatch.settlementDate = {};
+    if (query.startDate) settlementMatch.settlementDate.$gte = new Date(query.startDate);
+    if (query.endDate) {
+      const end = new Date(query.endDate);
+      end.setHours(23, 59, 59, 999);
+      settlementMatch.settlementDate.$lte = end;
+    }
+  }
+
+  const [
+    statusBreakdown,
+    clientWise,
+    dateWise,
+    pendingRecords,
+    allRecordsForPayTake,
+    paymentMethodBreakdown,
+    settlementTotalsAgg,
+    settlementByClientAgg,
+  ] = await Promise.all([
+    Record.aggregate([
+      { $match: match },
+      {
+        $group: {
+          _id: '$settlementStatus',
+          count: { $sum: 1 },
+          shareAmount: { $sum: '$ourShareAmount' },
+          settledAmount: { $sum: '$settledAmount' },
         },
-      ]),
-      Record.aggregate([
-        { $match: match },
-        {
-          $group: {
-            _id: { client: '$client', username: '$username' },
-            clientName: { $first: '$clientNameSnapshot' },
-            totalRecords: { $sum: 1 },
-            totalCredit: { $sum: '$totalCredit' },
-            totalShareAmount: { $sum: '$ourShareAmount' },
-            settledAmount: {
-              $sum: { $cond: [{ $ne: ['$settlementStatus', 'CANCELLED'] }, '$settledAmount', 0] },
-            },
-            pendingAmount: {
-              $sum: {
-                $cond: [
-                  { $in: ['$settlementStatus', ['PENDING', 'HOLD']] },
-                  {
-                    $max: [
-                      0,
-                      { $subtract: [{ $abs: '$ourShareAmount' }, { $abs: { $ifNull: ['$settledAmount', 0] } }] },
-                    ],
-                  },
-                  0,
-                ],
-              },
-            },
-            pendingCount: {
-              $sum: { $cond: [{ $in: ['$settlementStatus', ['PENDING', 'HOLD']] }, 1, 0] },
-            },
+      },
+    ]),
+    Record.aggregate([
+      { $match: match },
+      {
+        $group: {
+          _id: { client: '$client', username: '$username' },
+          clientName: { $first: '$clientNameSnapshot' },
+          totalRecords: { $sum: 1 },
+          totalCredit: { $sum: '$totalCredit' },
+          totalShareAmount: { $sum: '$ourShareAmount' },
+          settledAmount: {
+            $sum: { $cond: [{ $ne: ['$settlementStatus', 'CANCELLED'] }, '$settledAmount', 0] },
           },
-        },
-        { $sort: { pendingAmount: -1, totalShareAmount: -1 } },
-        { $limit: 100 },
-      ]),
-      Record.aggregate([
-        { $match: match },
-        {
-          $group: {
-            _id: { $dateToString: { format: '%Y-%m-%d', date: '$startDate' } },
-            totalRecords: { $sum: 1 },
-            totalShareAmount: { $sum: '$ourShareAmount' },
-            settledAmount: {
-              $sum: { $cond: [{ $ne: ['$settlementStatus', 'CANCELLED'] }, '$settledAmount', 0] },
-            },
-            pendingAmount: {
-              $sum: {
-                $cond: [
-                  { $in: ['$settlementStatus', ['PENDING', 'HOLD']] },
-                  {
-                    $max: [
-                      0,
-                      { $subtract: [{ $abs: '$ourShareAmount' }, { $abs: { $ifNull: ['$settledAmount', 0] } }] },
-                    ],
-                  },
-                  0,
-                ],
-              },
+          pendingAmount: {
+            $sum: {
+              $cond: [
+                { $in: ['$settlementStatus', ['PENDING', 'HOLD']] },
+                {
+                  $max: [
+                    0,
+                    { $subtract: [{ $abs: '$ourShareAmount' }, { $abs: { $ifNull: ['$settledAmount', 0] } }] },
+                  ],
+                },
+                0,
+              ],
             },
           },
-        },
-        { $sort: { _id: -1 } },
-        { $limit: 60 },
-      ]),
-      Record.find({ ...match, settlementStatus: { $in: ['PENDING', 'HOLD'] } })
-        .sort({ startDate: -1 })
-        .limit(100)
-        .lean(),
-      Record.find({ ...match, settlementStatus: { $in: ['PENDING', 'HOLD'] } })
-        .select('client username ourShareAmount settledAmount settlementStatus')
-        .lean(),
-      Record.aggregate([
-        { $match: { ...match, settledAmount: { $gt: 0 } } },
-        {
-          $group: {
-            _id: {
-              paymentFormat: { $ifNull: ['$paymentFormat', ''] },
-              paymentMethod: { $ifNull: ['$paymentMethod', 'Unspecified'] },
-            },
-            count: { $sum: 1 },
-            totalAmount: { $sum: '$settledAmount' },
+          pendingCount: {
+            $sum: { $cond: [{ $in: ['$settlementStatus', ['PENDING', 'HOLD']] }, 1, 0] },
           },
         },
-        { $sort: { totalAmount: -1 } },
-      ]),
-    ]);
+      },
+      { $sort: { pendingAmount: -1, totalShareAmount: -1 } },
+      { $limit: 100 },
+    ]),
+    Record.aggregate([
+      { $match: match },
+      {
+        $group: {
+          _id: { $dateToString: { format: '%Y-%m-%d', date: '$startDate' } },
+          totalRecords: { $sum: 1 },
+          totalShareAmount: { $sum: '$ourShareAmount' },
+          settledAmount: {
+            $sum: { $cond: [{ $ne: ['$settlementStatus', 'CANCELLED'] }, '$settledAmount', 0] },
+          },
+          pendingAmount: {
+            $sum: {
+              $cond: [
+                { $in: ['$settlementStatus', ['PENDING', 'HOLD']] },
+                {
+                  $max: [
+                    0,
+                    { $subtract: [{ $abs: '$ourShareAmount' }, { $abs: { $ifNull: ['$settledAmount', 0] } }] },
+                  ],
+                },
+                0,
+              ],
+            },
+          },
+        },
+      },
+      { $sort: { _id: -1 } },
+      { $limit: 60 },
+    ]),
+    Record.find({ ...match, settlementStatus: { $in: ['PENDING', 'HOLD'] } })
+      .sort({ startDate: -1 })
+      .limit(100)
+      .lean(),
+    Record.find({ ...match, settlementStatus: { $in: ['PENDING', 'HOLD'] } })
+      .select('client username ourShareAmount settledAmount settlementStatus')
+      .lean(),
+    Settlement.aggregate([
+      { $match: { ...settlementMatch, paymentAmount: { $gt: 0 } } },
+      {
+        $group: {
+          _id: {
+            paymentFormat: { $ifNull: ['$paymentFormat', ''] },
+            paymentMethod: { $ifNull: ['$paymentMethod', 'Unspecified'] },
+          },
+          count: { $sum: 1 },
+          totalAmount: { $sum: '$paymentAmount' },
+        },
+      },
+      { $sort: { totalAmount: -1 } },
+    ]),
+    Settlement.aggregate([
+      { $match: { ...settlementMatch, paymentAmount: { $gt: 0 } } },
+      {
+        $group: {
+          _id: null,
+          totalSettledAmount: { $sum: '$paymentAmount' },
+          count: { $sum: 1 },
+        },
+      },
+    ]),
+    Settlement.aggregate([
+      { $match: { ...settlementMatch, paymentAmount: { $gt: 0 } } },
+      {
+        $group: {
+          _id: { client: '$client', username: '$username' },
+          settledAmount: { $sum: '$paymentAmount' },
+        },
+      },
+    ]),
+  ]);
 
   let totalToPayClient = 0;
   let totalToTakeFromClient = 0;
@@ -565,8 +719,19 @@ async function getSettlementOverview(query = {}) {
     }
   }
 
-  const totalSettledAll = statusBreakdown.reduce((sum, s) => sum + Number(s.settledAmount || 0), 0);
-  const settledRowCount = statusBreakdown.find((s) => s._id === 'SETTLED')?.count || 0;
+  const settledClientMap = new Map(
+    settlementByClientAgg.map((s) => [`${s._id.client || ''}:${s._id.username}`, s.settledAmount || 0])
+  );
+  const totalSettledFromHistory = settlementTotalsAgg[0]?.totalSettledAmount || 0;
+  const settledHistoryCount = settlementTotalsAgg[0]?.count || 0;
+  const totalSettledAll =
+    totalSettledFromHistory > 0
+      ? totalSettledFromHistory
+      : statusBreakdown.reduce((sum, s) => sum + Number(s.settledAmount || 0), 0);
+  const settledRowCount =
+    settledHistoryCount > 0
+      ? settledHistoryCount
+      : statusBreakdown.find((s) => s._id === 'SETTLED')?.count || 0;
 
   return {
     statusBreakdown,
@@ -588,6 +753,7 @@ async function getSettlementOverview(query = {}) {
       const key = `${c._id.client || ''}:${c._id.username}`;
       const pt = clientPayTakeMap.get(key) || { toPayClient: 0, toTakeFromClient: 0 };
       const net = pt.toPayClient - pt.toTakeFromClient;
+      const histSettled = settledClientMap.get(key) || 0;
       return {
         clientId: c._id.client,
         username: c._id.username,
@@ -595,7 +761,7 @@ async function getSettlementOverview(query = {}) {
         totalRecords: c.totalRecords,
         totalCredit: c.totalCredit || 0,
         totalShareAmount: c.totalShareAmount,
-        settledAmount: c.settledAmount,
+        settledAmount: Math.max(c.settledAmount || 0, histSettled),
         pendingAmount: pt.toPayClient + pt.toTakeFromClient,
         pendingCount: c.pendingCount,
         toPayClient: pt.toPayClient,
@@ -634,6 +800,7 @@ async function createDirectSettlement(payload) {
   if (Number.isNaN(settlementDate.getTime())) {
     throw new AppError('Invalid settlement date.', 400);
   }
+  const recordDate = parseOptionalDate(payload.recordCreatedDate);
 
   let clientDoc = null;
   if (payload.clientId) {
@@ -686,6 +853,7 @@ async function createDirectSettlement(payload) {
       paymentAmount: applyChunk,
       deductFromCredit: payload.deductFromCredit !== false,
       settlementDate,
+      recordCreatedDate: payload.recordCreatedDate || r.startDate || null,
       paymentFormat: payload.paymentFormat || 'MONEY',
       paymentMethod: payload.paymentMethod || '',
       handledByPartnerId: payload.handledByPartnerId || null,
@@ -815,6 +983,7 @@ async function createDirectSettlement(payload) {
       previousStatus: 'PENDING',
       newStatus: 'SETTLED',
       settlementDate,
+      recordDate,
       expectedShareAmount: createdRecord.ourShareAmount,
       settledAmount: remainingToApply,
       paymentAmount: remainingToApply,

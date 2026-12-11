@@ -36,6 +36,10 @@ const settlementSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    recordDate: {
+      type: Date,
+      default: null,
+    },
     expectedShareAmount: {
       type: Number,
       required: true,

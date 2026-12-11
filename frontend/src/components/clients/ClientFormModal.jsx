@@ -54,12 +54,16 @@ export default function ClientFormModal({ open, onClose, initialClient, onSaved 
         Array.isArray(initialClient.attachedPartners) && initialClient.attachedPartners.length > 0
           ? initialClient.attachedPartners.map((p) => ({
               partnerId: p.partnerId,
+              partnerName: p.partnerName || '',
+              username: p.username || '',
               sharePercentage: p.sharePercentage ?? 0,
             }))
           : initialClient.partner
           ? [
               {
                 partnerId: initialClient.partner?._id || initialClient.partner,
+                partnerName: initialClient.partner?.partnerName || '',
+                username: initialClient.partner?.username || '',
                 sharePercentage: initialClient.partnerSharePercentage ?? 0,
               },
             ]
@@ -149,6 +153,19 @@ export default function ClientFormModal({ open, onClose, initialClient, onSaved 
       partners: computeEqualSplits(prev.partners, 100),
     }));
   };
+
+  const siteKeys = new Set(
+    siteOptions.flatMap((s) => [
+      String(s.label || '').trim().toLowerCase(),
+      String(s.label || '').trim().toLowerCase().replace(/\s+/g, '_'),
+      String(s.code || '').trim().toLowerCase(),
+    ]).filter(Boolean)
+  );
+  const selectablePartners = partnersList.filter((p) => {
+    const nameKey = String(p.partnerName || '').trim().toLowerCase();
+    const userKey = String(p.username || '').trim().toLowerCase();
+    return !siteKeys.has(nameKey) && !siteKeys.has(nameKey.replace(/\s+/g, '_')) && !siteKeys.has(userKey);
+  });
 
   const totalPartnerPct = Number(
     form.partners.reduce((sum, p) => sum + Number(p.sharePercentage || 0), 0).toFixed(2)
@@ -384,7 +401,7 @@ export default function ClientFormModal({ open, onClose, initialClient, onSaved 
                 </button>
               )}
               <PartnerSearchPicker
-                partnersList={partnersList}
+                partnersList={selectablePartners}
                 usedPartnerIds={form.partners.map((p) => p.partnerId)}
                 onSelect={addPartnerRow}
                 buttonSize="md"
@@ -405,7 +422,12 @@ export default function ClientFormModal({ open, onClose, initialClient, onSaved 
                     onChange={(e) => updatePartnerRow(idx, 'partnerId', e.target.value)}
                     className="flex-1 px-3 py-2 text-xs rounded-xl border border-[#8FBC8F]/50 bg-white dark:bg-slate-800"
                   >
-                    {partnersList.map((p) => (
+                    {row.partnerId && !selectablePartners.some((p) => p._id === row.partnerId) && (
+                      <option value={row.partnerId}>
+                        {row.partnerName || 'Site'} {row.username ? `(${row.username})` : ''}
+                      </option>
+                    )}
+                    {selectablePartners.map((p) => (
                       <option
                         key={p._id}
                         value={p._id}

@@ -31,6 +31,7 @@ export default function QuickSettlementModal({
     direction: 'TAKE_FROM_CLIENT',
     amount: '',
     settlementDate: toInputDateValue(new Date()),
+    recordCreatedDate: '',
     paymentFormat: 'MONEY',
     paymentMethod: '',
     handledByPartnerId: '',
@@ -63,6 +64,7 @@ export default function QuickSettlementModal({
         initialClient?.netDirection === 'PAY_TO_CLIENT' ? 'PAY_TO_CLIENT' : 'TAKE_FROM_CLIENT',
       amount: initialClient?.netAmount > 0 ? String(initialClient.netAmount) : '',
       settlementDate: toInputDateValue(new Date()),
+      recordCreatedDate: '',
       paymentFormat: 'MONEY',
       paymentMethod: defaultPaymentMethod,
       handledByPartnerId: '',
@@ -115,6 +117,7 @@ export default function QuickSettlementModal({
         direction: form.direction,
         amount: Number(form.amount),
         settlementDate: form.settlementDate,
+        recordCreatedDate: form.recordCreatedDate || null,
         paymentFormat: form.paymentFormat || 'MONEY',
         paymentMethod: form.paymentMethod || '',
         handledByPartnerId: form.handledByPartnerId || null,
@@ -174,7 +177,7 @@ export default function QuickSettlementModal({
         {selectedBalance && (
           <div className="px-3.5 py-2.5 rounded-xl bg-[#F0FFF0]/75 dark:bg-[#142D20] border border-[#8FBC8F]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-slate-600 dark:text-slate-300">
-              Credit left: <strong className="tabular-nums">{formatNumber(selectedBalance.totalCredit || 0, settings)}</strong>
+              CR (Credit): <strong className="tabular-nums">{formatNumber(selectedBalance.totalCredit || 0, settings)}</strong>
             </span>
             <span>
               {selectedBalance.netDirection === 'PAY_TO_CLIENT' ? (
@@ -192,7 +195,7 @@ export default function QuickSettlementModal({
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold mb-1">Type *</label>
             <select
@@ -221,13 +224,27 @@ export default function QuickSettlementModal({
               className="w-full px-3 py-2 text-sm font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             />
           </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold mb-1">Date *</label>
+            <label className="block text-xs font-semibold mb-1">Settled Date *</label>
             <input
               type="date"
               required
               value={form.settlementDate}
               onChange={(e) => setForm({ ...form, settlementDate: e.target.value })}
+              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1">
+              Record Date <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
+            </label>
+            <input
+              type="date"
+              value={form.recordCreatedDate}
+              onChange={(e) => setForm({ ...form, recordCreatedDate: e.target.value })}
               className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             />
           </div>
@@ -278,7 +295,7 @@ export default function QuickSettlementModal({
             onChange={(e) => setForm({ ...form, deductFromCredit: e.target.checked })}
             className="rounded border-slate-300 text-[#3CB371]"
           />
-          Apply to open pending records first &amp; minus from Total Credit
+          Apply to open pending records first &amp; revive/adjust Current Pts (CR stays unchanged)
         </label>
 
         <div>

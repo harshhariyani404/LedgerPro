@@ -99,8 +99,8 @@ const recordSchema = z.object({
   startDate: z.union([z.string().min(1), z.date()]),
   clientId: z.string().trim().optional().nullable(),
   username: z.string().trim().min(1, 'Username is required').max(80),
-  type: z.string().trim().min(1, 'Type is required').max(100),
-  accountType: z.string().trim().min(1, 'Account Type is required').max(100),
+  type: z.string().trim().max(100).optional().default('All Games'),
+  accountType: z.string().trim().max(100).optional().default('User'),
   site: z.string().trim().min(1, 'Site is required').max(100),
   totalCredit: z.coerce.number().finite('Total Credit must be a valid number'),
   availablePoints: z.coerce.number().finite('Available Points must be a valid number'),
@@ -116,7 +116,7 @@ const recordSchema = z.object({
   paymentFormat: z.enum(['', 'MONEY', 'TOKEN']).optional().default(''),
   paymentMethod: z.string().trim().max(100).optional().default(''),
   settledAmount: z.coerce.number().finite().optional(),
-  remark: z.string().trim().min(1, 'Remark is required').max(100),
+  remark: z.string().trim().max(100).optional().default('PENDING'),
   notes: z.string().trim().max(500).optional().default(''),
   allowDuplicate: z.boolean().optional().default(false),
 });
@@ -129,12 +129,14 @@ const calculatePreviewSchema = z.object({
   ourSharePercentage: z.coerce.number().finite().min(0).max(100).default(100),
   partnerSharePercentage: z.coerce.number().finite().min(0).max(100).optional().default(0),
   partnerSplits: z.array(recordPartnerSplitInputSchema).optional().default([]),
+  handledByPartnerId: z.string().trim().optional().nullable(),
   site: z.string().trim().max(100).optional().default(''),
 });
 
 const settlementActionSchema = z.object({
   status: z.enum(['SETTLED', 'PENDING', 'HOLD', 'CANCELLED']),
   settlementDate: z.union([z.string().min(1), z.date()]).optional(),
+  recordCreatedDate: z.union([z.string(), z.date()]).optional().nullable(),
   settledAmount: z.coerce.number().finite().optional(),
   paymentAmount: z.coerce.number().finite().min(0).optional(),
   deductFromCredit: z.boolean().optional().default(true),
@@ -160,12 +162,22 @@ const uplineSettlementSchema = z.object({
   settledAmount: z.coerce.number().finite().min(0).optional(),
 });
 
+const recordQuickAdjustSchema = z.object({
+  mode: z.enum(['D', 'W']),
+  creditDelta: z.coerce.number().finite().min(0).optional().default(0),
+  depositDelta: z.coerce.number().finite().min(0).optional().default(0),
+  availablePoints: z.coerce.number().finite().optional(),
+  alsoAdjustAvailable: z.boolean().optional().default(true),
+  notes: z.string().trim().max(500).optional(),
+});
+
 const directSettlementSchema = z.object({
   clientId: z.string().trim().optional().nullable(),
   username: z.string().trim().max(80).optional().default(''),
   direction: z.enum(['PAY_TO_CLIENT', 'TAKE_FROM_CLIENT']).default('TAKE_FROM_CLIENT'),
   amount: z.coerce.number().finite().positive('Settlement amount must be greater than 0'),
   settlementDate: z.union([z.string().min(1), z.date()]).optional(),
+  recordCreatedDate: z.union([z.string(), z.date()]).optional().nullable(),
   paymentFormat: z.enum(['', 'MONEY', 'TOKEN']).optional().default('MONEY'),
   paymentMethod: z.string().trim().max(100).optional().default(''),
   handledByPartnerId: z.string().trim().optional().nullable(),
@@ -221,5 +233,6 @@ module.exports = {
   directSettlementSchema,
   partnerTransferSchema,
   uplineSettlementSchema,
+  recordQuickAdjustSchema,
   settingsUpdateSchema,
 };

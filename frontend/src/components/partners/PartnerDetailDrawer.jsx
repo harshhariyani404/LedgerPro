@@ -198,7 +198,7 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
                 </h4>
                 {interPartnerBalances.length === 0 ? (
                   <p className="text-xs text-slate-500">
-                    No shared multi-partner records yet. Attach multiple partners to a client and set &quot;Cash / Settlement Handled By&quot; on records to calculate inter-partner payables.
+                    No settled inter-partner payables yet. They appear automatically after settling a multi-partner client record and selecting who handled the cash.
                   </p>
                 ) : (
                   <div className="border border-[#8FBC8F]/35 rounded-xl overflow-hidden">

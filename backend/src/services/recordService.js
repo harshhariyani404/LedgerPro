@@ -10,7 +10,7 @@ const {
   computeAmountPayTake,
   computeRemainingRatio,
   buildSettlementPayoutSummary,
-  computeUplinePayTake,
+  computeRecordPartnerTransfers,
   computeEqualPartnerSplitPercentages,
   mapRemarkToSettlementStatus,
 } = require('./calculationEngine');
@@ -104,46 +104,67 @@ function enrichRecordPartnerPayTake(record, convention) {
     partnerNameSnapshot: record.partnerNameSnapshot,
     partnerSharePercentage: record.partnerSharePercentage,
     partnerShareAmount: record.partnerShareAmount,
+    handledByPartner: record.handledByPartner,
+    handledByPartnerName: record.handledByPartnerName,
     payTakeConvention: convention,
     settlementStatus: record.settlementStatus,
+  });
+  const mappedSplits = splits.map((sp) => {
+    const shareAmt = Number(sp.shareAmount || 0);
+    return {
+      ...sp,
+      remainingShareAmount: Number((shareAmt * ratio).toFixed(2)),
+      settledShareAmount: Number((Math.abs(shareAmt) * (1 - ratio)).toFixed(2)),
+      payTake: computeAmountPayTake(shareAmt * ratio, convention, record.settlementStatus),
+    };
   });
   return {
     ...record,
     payTake: pt,
     payoutSummary,
+    interPartnerTransfers: [],
     remainingFinalPoints: Number((Number(record.finalPoints || 0) * ratio).toFixed(2)),
     remainingShareAmount: pt.signedRemaining ?? 0,
-    uplinePayTake: computeUplinePayTake(
-      record.uplineAmount,
-      convention,
-      record.uplineSettlementStatus,
-      record.uplineSettledAmount
-    ),
-    partnerSplits: splits.map((sp) => {
-      const shareAmt = Number(sp.shareAmount || 0);
-      return {
-        ...sp,
-        remainingShareAmount: Number((shareAmt * ratio).toFixed(2)),
-        settledShareAmount: Number((Math.abs(shareAmt) * (1 - ratio)).toFixed(2)),
-        payTake: computeAmountPayTake(shareAmt * ratio, convention, record.settlementStatus),
-      };
-    }),
+    partnerSplits: mappedSplits,
   };
 }
 
-async function resolveSitePercentage(siteName) {
-  if (!siteName) return null;
-  const trimmed = String(siteName).trim();
-  if (!trimmed) return null;
-  const siteDoc = await MasterData.findOne({
-    category: 'SITE',
-    label: new RegExp(`^${escapeRegex(trimmed)}$`, 'i'),
-  })
-    .select('percentage')
+async function findExistingUserRecord({ clientId = null, username = '', excludeId = null } = {}) {
+  const orConditions = [];
+  if (clientId && mongoose.isValidObjectId(clientId)) {
+    orConditions.push({ client: new mongoose.Types.ObjectId(clientId) });
+  }
+  const trimmedUsername = String(username || '').trim();
+  if (trimmedUsername) {
+    orConditions.push({ username: new RegExp(`^${escapeRegex(trimmedUsername)}$`, 'i') });
+  }
+  if (orConditions.length === 0) return null;
+
+  const query = {
+    isDeleted: false,
+    $or: orConditions,
+  };
+  if (excludeId && mongoose.isValidObjectId(excludeId)) {
+    query._id = { $ne: excludeId };
+  }
+  return Record.findOne(query)
+    .populate('client', 'clientName username')
+    .populate('partner', 'partnerName username')
+    .sort({ updatedAt: -1, createdAt: -1 })
     .lean();
-  return siteDoc && siteDoc.percentage !== null && siteDoc.percentage !== undefined
-    ? Number(siteDoc.percentage)
-    : null;
+}
+
+async function findPotentialDuplicate({ clientId = null, username, excludeId = null }) {
+  return findExistingUserRecord({ clientId, username, excludeId });
+}
+
+async function previewCalculation(payload) {
+  const settings = await getOrCreateSettings();
+  const calc = calculateRecordAmounts({ ...payload, sitePercentage: 0 }, settings.calculationConfig);
+  return {
+    ...calc,
+    shareLabel: settings.defaultShareLabel,
+  };
 }
 
 async function listRecords(params = {}) {
@@ -247,37 +268,6 @@ async function getRecordById(id) {
   }
   const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
   return enrichRecordPartnerPayTake(record, convention);
-}
-
-async function findPotentialDuplicate({ username, startDate, site, type, excludeId = null }) {
-  if (!username || !startDate) return null;
-  const dayStart = new Date(startDate);
-  dayStart.setHours(0, 0, 0, 0);
-  const dayEnd = new Date(startDate);
-  dayEnd.setHours(23, 59, 59, 999);
-
-  const query = {
-    isDeleted: false,
-    username: new RegExp(`^${escapeRegex(username.trim())}$`, 'i'),
-    startDate: { $gte: dayStart, $lte: dayEnd },
-  };
-  if (site) query.site = site;
-  if (type) query.type = type;
-  if (excludeId && mongoose.isValidObjectId(excludeId)) {
-    query._id = { $ne: excludeId };
-  }
-  return Record.findOne(query).lean();
-}
-
-async function previewCalculation(payload) {
-  const [settings, sitePercentage] = await Promise.all([
-    getOrCreateSettings(),
-    resolveSitePercentage(payload.site),
-  ]);
-  return {
-    ...calculateRecordAmounts({ ...payload, sitePercentage }, settings.calculationConfig),
-    shareLabel: settings.defaultShareLabel,
-  };
 }
 
 async function resolvePartnerSplitsInput(payload, clientDoc) {
@@ -390,27 +380,19 @@ async function createRecord(payload) {
     });
   }
 
-  const [resolvedSplits, handledByDoc, sitePercentage] = await Promise.all([
+  // Strictly 1 record per user: if user already has an active record, update it in place
+  const existingRecord = await findExistingUserRecord({
+    clientId: clientDoc?._id,
+    username: payload.username,
+  });
+  if (existingRecord) {
+    return updateRecord(existingRecord._id, payload);
+  }
+
+  const [resolvedSplits, handledByDoc] = await Promise.all([
     resolvePartnerSplitsInput(payload, clientDoc),
     resolveHandledByPartner(payload.handledByPartnerId),
-    resolveSitePercentage(payload.site),
   ]);
-
-  if (!payload.allowDuplicate) {
-    const dup = await findPotentialDuplicate({
-      username: payload.username,
-      startDate: payload.startDate,
-      site: payload.site,
-      type: payload.type,
-    });
-    if (dup) {
-      throw new AppError(
-        `A record for "${payload.username}" on this date, site, and type already exists. Confirm duplicate creation if intentional.`,
-        409,
-        { code: 'DUPLICATE_RECORD', existingRecordId: dup._id }
-      );
-    }
-  }
 
   const calc = calculateRecordAmounts(
     {
@@ -420,7 +402,7 @@ async function createRecord(payload) {
       withdraw: payload.withdraw || 0,
       ourSharePercentage: payload.ourSharePercentage,
       partnerSplits: resolvedSplits,
-      sitePercentage,
+      sitePercentage: 0,
     },
     settings.calculationConfig
   );
@@ -520,12 +502,11 @@ async function updateRecord(id, payload) {
     });
   }
 
-  const [resolvedSplits, handledByDoc, sitePercentage] = await Promise.all([
+  const [resolvedSplits, handledByDoc] = await Promise.all([
     resolvePartnerSplitsInput(payload, null),
     payload.handledByPartnerId !== undefined
       ? resolveHandledByPartner(payload.handledByPartnerId)
       : Promise.resolve(undefined),
-    resolveSitePercentage(payload.site),
   ]);
 
   const calc = calculateRecordAmounts(
@@ -536,7 +517,7 @@ async function updateRecord(id, payload) {
       withdraw: payload.withdraw || 0,
       ourSharePercentage: payload.ourSharePercentage,
       partnerSplits: resolvedSplits,
-      sitePercentage,
+      sitePercentage: 0,
     },
     settings.calculationConfig
   );
@@ -591,14 +572,29 @@ async function updateRecord(id, payload) {
   }
   record.notes = payload.notes !== undefined ? payload.notes : record.notes;
 
-  if (previousValues.remark !== record.remark) {
-    const derived = mapRemarkToSettlementStatus(record.remark);
-    record.settlementStatus = derived;
-    if (derived === 'SETTLED' && record.settledAmount === 0) {
+  const nextRemark = payload.remark.trim();
+  const nextStatus = mapRemarkToSettlementStatus(nextRemark);
+  const creditChangedOnSettled =
+    previousValues.settlementStatus === 'SETTLED' &&
+    Math.abs(calc.totalCredit - Number(previousValues.totalCredit || 0)) >= 0.001 &&
+    payload.settledAmount === undefined;
+
+  if (creditChangedOnSettled && nextStatus === 'SETTLED') {
+    record.remark = 'PENDING';
+    record.settlementStatus = 'PENDING';
+    record.settledAmount = 0;
+    record.creditSettledReduction = 0;
+    record.originalTotalCredit = calc.totalCredit;
+    record.settledAt = null;
+  } else if (previousValues.remark !== record.remark || previousValues.settlementStatus !== nextStatus) {
+    record.settlementStatus = nextStatus;
+    if (nextStatus === 'SETTLED' && record.settledAmount === 0) {
       record.settledAmount = Math.abs(record.ourShareAmount);
       record.settledAt = new Date();
-    } else if (derived !== 'SETTLED' && payload.settledAmount === undefined) {
+    } else if (nextStatus !== 'SETTLED' && payload.settledAmount === undefined) {
       record.settledAmount = 0;
+      record.creditSettledReduction = 0;
+      record.originalTotalCredit = calc.totalCredit;
       record.settledAt = null;
     }
   }
@@ -657,7 +653,6 @@ async function syncRecordsWithDepositOrWithdraw() {
       record.originalTotalCredit !== null && record.originalTotalCredit !== undefined
         ? record.originalTotalCredit
         : record.totalCredit;
-    const sitePercentage = await resolveSitePercentage(record.site);
     const partnerSplits =
       Array.isArray(record.partnerSplits) && record.partnerSplits.length > 0
         ? record.partnerSplits.map((sp) => ({
@@ -676,7 +671,7 @@ async function syncRecordsWithDepositOrWithdraw() {
         ourSharePercentage: record.ourSharePercentage,
         partnerSharePercentage: record.partnerSharePercentage || 0,
         partnerSplits,
-        sitePercentage,
+        sitePercentage: 0,
       },
       settings.calculationConfig
     );
@@ -707,14 +702,131 @@ async function syncRecordsWithDepositOrWithdraw() {
   return updatedCount;
 }
 
+async function quickAdjustRecord(
+  id,
+  { mode, creditDelta = 0, depositDelta = 0, availablePoints, alsoAdjustAvailable = true, notes } = {}
+) {
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    throw new AppError('Invalid record ID.', 400);
+  }
+  const record = await Record.findOne({ _id: id, isDeleted: false });
+  if (!record) {
+    throw new AppError('Record not found.', 404);
+  }
+
+  const previousValues = record.toObject();
+  const settings = await getOrCreateSettings();
+
+  let nextTotalCredit = Number(record.totalCredit || 0);
+  let nextDeposit = Number(record.deposit || 0);
+  const deltaAbs = Math.abs(Number(creditDelta || 0));
+  let nextAvailable =
+    availablePoints !== undefined && availablePoints !== null && availablePoints !== ''
+      ? Number(availablePoints)
+      : Number(record.availablePoints || 0);
+
+  if (mode === 'D') {
+    nextTotalCredit += deltaAbs;
+    if (alsoAdjustAvailable && deltaAbs > 0) {
+      nextAvailable += deltaAbs;
+    }
+    nextDeposit += Math.abs(Number(depositDelta || 0));
+  } else if (mode === 'W') {
+    nextTotalCredit = Math.max(0, nextTotalCredit - deltaAbs);
+    if (alsoAdjustAvailable && deltaAbs > 0) {
+      nextAvailable = Math.max(0, nextAvailable - deltaAbs);
+    }
+  }
+
+  const partnerSplits =
+    Array.isArray(record.partnerSplits) && record.partnerSplits.length > 0
+      ? record.partnerSplits.map((sp) => ({
+          partnerId: sp.partner,
+          partnerName: sp.partnerNameSnapshot || '',
+          sharePercentage: sp.sharePercentage || 0,
+        }))
+      : record.partner
+      ? [
+          {
+            partnerId: record.partner,
+            partnerName: record.partnerNameSnapshot || '',
+            sharePercentage: record.partnerSharePercentage || 100,
+          },
+        ]
+      : [];
+
+  const calc = calculateRecordAmounts(
+    {
+      totalCredit: nextTotalCredit,
+      availablePoints: nextAvailable,
+      deposit: nextDeposit,
+      withdraw: record.withdraw || 0,
+      ourSharePercentage: record.ourSharePercentage,
+      partnerSplits,
+      sitePercentage: 0,
+    },
+    settings.calculationConfig
+  );
+
+  record.totalCredit = calc.totalCredit;
+  record.availablePoints = calc.availablePoints;
+  record.deposit = nextDeposit;
+  record.finalPoints = calc.finalPoints;
+  record.ourShareAmount = calc.ourShareAmount;
+  record.partnerShareAmount = calc.partnerShareAmount;
+  record.partnerSplits = calc.partnerSplits.map((sp) => ({
+    partner: sp.partnerId,
+    partnerNameSnapshot: sp.partnerName,
+    sharePercentage: sp.sharePercentage,
+    shareAmount: sp.shareAmount,
+  }));
+  record.netShareAmount = calc.netShareAmount;
+  record.uplinePercentage = 0;
+  record.uplineAmount = 0;
+  record.calculationSnapshot = calc.calculationSnapshot;
+
+  if (Math.abs(calc.ourShareAmount || 0) >= 0.01) {
+    record.settlementStatus = 'PENDING';
+    record.remark = 'PENDING';
+    record.settledAmount = 0;
+    record.creditSettledReduction = 0;
+    record.originalTotalCredit = calc.totalCredit;
+    record.settledAt = null;
+  } else {
+    record.settlementStatus = 'SETTLED';
+    record.remark = 'SETTLE';
+    record.settledAmount = 0;
+    record.creditSettledReduction = 0;
+    record.originalTotalCredit = calc.totalCredit;
+  }
+  if (notes !== undefined && notes !== '') {
+    record.notes = notes;
+  }
+
+  await record.save();
+
+  await logActivity({
+    action: 'RECORD_UPDATED',
+    entityType: 'Record',
+    entityId: record._id,
+    summary: `Quick ${mode} adjustment for "${record.username}": Credit ${record.totalCredit}, Avail ${record.availablePoints}`,
+    previousValues,
+    newValues: record.toObject(),
+  });
+
+  return record;
+}
+
 module.exports = {
   buildRecordFilter,
   listRecords,
   getRecordById,
+  findExistingUserRecord,
   findPotentialDuplicate,
   previewCalculation,
   createRecord,
   updateRecord,
+  quickAdjustRecord,
   deleteRecord,
   syncRecordsWithDepositOrWithdraw,
   mapRemarkToSettlementStatus,

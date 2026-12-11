@@ -5,10 +5,15 @@ import { useTheme } from '../../context/ThemeContext';
 import { useSettings } from '../../context/SettingsContext';
 
 const PAGE_TITLES = {
-  dashboard: { title: 'Dashboard', subtitle: 'Overview of points, shares & pay/take balances' },
-  records: { title: 'Records', subtitle: 'Client transactions, points & calculations' },
+  dashboard: {
+    title: 'Active Accounts',
+    subtitle: 'One row per user — tokens given, current balance, partner splits & instant settlement',
+  },
+  records: {
+    title: 'Active Accounts',
+    subtitle: 'One row per user — tokens given, current balance, partner splits & instant settlement',
+  },
   clients: { title: 'Clients & Partners', subtitle: 'Client defaults, partner splits & ledgers' },
-  upline: { title: 'Upline', subtitle: 'Site-wise upline percentage shares & pay/receive ledger' },
   settlements: { title: 'Settlements', subtitle: 'Pay/take balances, methods & settlement history' },
   reports: { title: 'Reports', subtitle: 'Summaries & Excel, CSV, PDF exports' },
   settings: { title: 'Settings', subtitle: 'Master data, rules, backups & security' },
