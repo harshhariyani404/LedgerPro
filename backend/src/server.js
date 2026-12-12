@@ -1,7 +1,7 @@
 const http = require('http');
 const { createApp } = require('./app');
 const env = require('./config/env');
-const { connectDatabase, disconnectDatabase } = require('./config/db');
+const { connectDatabase, disconnectDatabase, getDatabaseStatus } = require('./config/db');
 const { getOrCreateSettings } = require('./services/settingsService');
 const { ensureDefaultMasterData } = require('./services/masterDataService');
 const { syncRecordsWithDepositOrWithdraw } = require('./services/recordService');
@@ -23,8 +23,12 @@ async function startServer(options = {}) {
   const port = options.port !== undefined ? options.port : env.port;
   const host = options.host || '127.0.0.1';
 
-  const dbStatus = await connectDatabase();
-  await seedIfConnected(dbStatus);
+  const dbStatus = options.skipDbConnect
+    ? getDatabaseStatus()
+    : await connectDatabase();
+  if (!options.skipDbConnect) {
+    await seedIfConnected(dbStatus);
+  }
 
   const app = createApp();
   const server = http.createServer(app);

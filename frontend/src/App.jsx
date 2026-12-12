@@ -5,6 +5,7 @@ import { SettingsProvider } from './context/SettingsContext';
 import { ToastProvider } from './context/ToastContext';
 import LoadingSpinner from './components/common/LoadingSpinner';
 import DbDisconnectedScreen from './components/common/DbDisconnectedScreen';
+import DbSetupScreen from './components/common/DbSetupScreen';
 import AppShell from './components/layout/AppShell';
 import LoginPage from './pages/LoginPage';
 import SetupAdminPage from './pages/SetupAdminPage';
@@ -15,7 +16,7 @@ import ReportsPage from './pages/ReportsPage';
 import SettingsHubPage from './pages/SettingsHubPage';
 
 function MainRouter() {
-  const { loading, dbStatus, hasAdmin, isAuthenticated } = useAuth();
+  const { loading, dbStatus, electronDbConfig, switchingDb, hasAdmin, isAuthenticated } = useAuth();
   const [activePage, setActivePage] = useState('dashboard');
   const [globalSearch, setGlobalSearch] = useState('');
   const [clientsTab, setClientsTab] = useState('clients');
@@ -27,6 +28,15 @@ function MainRouter() {
         <LoadingSpinner label="Loading workspace..." />
       </div>
     );
+  }
+
+  const needsInitialDbSetup =
+    Boolean(window.electronAPI?.configureDbConnection) &&
+    electronDbConfig &&
+    !electronDbConfig.dbSetupCompleted;
+
+  if (switchingDb || needsInitialDbSetup) {
+    return <DbSetupScreen allowCancel={switchingDb && Boolean(dbStatus?.connected)} />;
   }
 
   if (!dbStatus?.connected) {

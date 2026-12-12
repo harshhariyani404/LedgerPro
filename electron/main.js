@@ -1,6 +1,40 @@
 const path = require('path');
 const fs = require('fs');
-const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
+
+function isLocalMongoInstalled() {
+  if (process.platform === 'win32') {
+    const roots = [
+      process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'MongoDB', 'Server'),
+      process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'MongoDB', 'Server'),
+    ].filter(Boolean);
+    for (const root of roots) {
+      try {
+        if (!fs.existsSync(root)) continue;
+        const versions = fs.readdirSync(root);
+        for (const v of versions) {
+          if (fs.existsSync(path.join(root, v, 'bin', 'mongod.exe'))) {
+            return true;
+          }
+        }
+      } catch {
+        // ignore fs probe error
+      }
+    }
+    return false;
+  }
+  return fs.existsSync('/usr/bin/mongod') || fs.existsSync('/usr/local/bin/mongod') || fs.existsSync('/opt/homebrew/bin/mongod');
+}
+
+async function seedConnectedDatabase() {
+  try {
+    const { getOrCreateSettings } = require(path.resolve(__dirname, '../backend/src/services/settingsService'));
+    const { ensureDefaultMasterData } = require(path.resolve(__dirname, '../backend/src/services/masterDataService'));
+    await Promise.all([getOrCreateSettings(), ensureDefaultMasterData()]);
+  } catch {
+    // non-fatal; endpoints also lazily ensure defaults
+  }
+}
 
 function writeErrorLog(msg) {
   try {
@@ -46,17 +80,29 @@ function loadEnvIfPresent() {
 
 async function startEmbeddedBackend() {
   const runtimeConfig = loadRuntimeConfig();
+  const hasEnvMongoUri = Boolean(process.env.MONGODB_URI);
   process.env.JWT_SECRET = process.env.JWT_SECRET || runtimeConfig.jwtSecret;
-  process.env.MONGODB_URI = process.env.MONGODB_URI || runtimeConfig.mongodbUri;
+  if (!hasEnvMongoUri && runtimeConfig.mongodbUri) {
+    process.env.MONGODB_URI = runtimeConfig.mongodbUri;
+  }
   process.env.NODE_ENV = process.env.NODE_ENV || 'production';
 
+  const shouldSkipDbConnect = !hasEnvMongoUri && !runtimeConfig.dbSetupCompleted;
   const { startServer } = require(path.resolve(__dirname, '../backend/src/server'));
   // Try preferred port 5050 first; if busy, fall back to ephemeral port 0
   try {
-    backendInstance = await startServer({ port: Number(process.env.PORT) || 5050, host: '127.0.0.1' });
+    backendInstance = await startServer({
+      port: Number(process.env.PORT) || 5050,
+      host: '127.0.0.1',
+      skipDbConnect: shouldSkipDbConnect,
+    });
   } catch (err) {
     if (err && err.code === 'EADDRINUSE') {
-      backendInstance = await startServer({ port: 0, host: '127.0.0.1' });
+      backendInstance = await startServer({
+        port: 0,
+        host: '127.0.0.1',
+        skipDbConnect: shouldSkipDbConnect,
+      });
     } else {
       throw err;
     }
@@ -154,9 +200,16 @@ function registerIpcHandlers() {
 
   ipcMain.handle('db:get-config-status', () => {
     const runtimeConfig = loadRuntimeConfig();
+    const activeUri = process.env.MONGODB_URI || runtimeConfig.mongodbUri || '';
+    const hasEnvOverride = Boolean(process.env.MONGODB_URI && !runtimeConfig.dbSetupCompleted);
     return {
-      maskedUri: maskMongoUri(process.env.MONGODB_URI || runtimeConfig.mongodbUri),
-      hasEnvOverride: Boolean(process.env.MONGODB_URI),
+      maskedUri: maskMongoUri(activeUri),
+      hasEnvOverride,
+      dbSetupCompleted: Boolean(runtimeConfig.dbSetupCompleted || process.env.MONGODB_URI),
+      dbMode:
+        runtimeConfig.dbMode ||
+        (activeUri.startsWith('mongodb+srv://') ? 'cloud' : activeUri ? 'local' : null),
+      localMongoInstalled: isLocalMongoInstalled(),
     };
   });
 
@@ -164,11 +217,68 @@ function registerIpcHandlers() {
     if (typeof newUri !== 'string' || (!newUri.startsWith('mongodb://') && !newUri.startsWith('mongodb+srv://'))) {
       return { ok: false, error: 'URI must start with mongodb:// or mongodb+srv://' };
     }
-    updateRuntimeConfig({ mongodbUri: newUri.trim() });
-    process.env.MONGODB_URI = newUri.trim();
+    const cleanUri = newUri.trim();
+    const mode = cleanUri.startsWith('mongodb+srv://') ? 'cloud' : 'local';
     const { reconnectDatabase } = require(path.resolve(__dirname, '../backend/src/config/db'));
-    const status = await reconnectDatabase(newUri.trim());
-    return { ok: status.connected, error: status.lastError || null, maskedUri: maskMongoUri(newUri.trim()) };
+    process.env.MONGODB_URI = cleanUri;
+    const status = await reconnectDatabase(cleanUri);
+    if (status.connected) {
+      updateRuntimeConfig({ mongodbUri: cleanUri, dbSetupCompleted: true, dbMode: mode });
+      await seedConnectedDatabase();
+    }
+    return {
+      ok: status.connected,
+      error: status.lastError || null,
+      maskedUri: maskMongoUri(cleanUri),
+      dbMode: mode,
+      dbSetupCompleted: status.connected,
+      localMongoInstalled: isLocalMongoInstalled(),
+    };
+  });
+
+  ipcMain.handle('db:configure-connection', async (_event, payload = {}) => {
+    const mode = payload.mode === 'cloud' ? 'cloud' : 'local';
+    const targetUri =
+      mode === 'local'
+        ? (typeof payload.uri === 'string' && payload.uri.trim()) || 'mongodb://127.0.0.1:27017/ledgerpro_accounts'
+        : String(payload.uri || '').trim();
+
+    if (!targetUri.startsWith('mongodb://') && !targetUri.startsWith('mongodb+srv://')) {
+      return {
+        ok: false,
+        error: 'Please paste a valid MongoDB URI starting with mongodb:// or mongodb+srv://',
+        localMongoInstalled: isLocalMongoInstalled(),
+      };
+    }
+
+    const { reconnectDatabase } = require(path.resolve(__dirname, '../backend/src/config/db'));
+    process.env.MONGODB_URI = targetUri;
+    const status = await reconnectDatabase(targetUri);
+    if (!status.connected) {
+      return {
+        ok: false,
+        error: status.lastError || 'Failed to connect to MongoDB.',
+        localMongoInstalled: isLocalMongoInstalled(),
+      };
+    }
+
+    updateRuntimeConfig({ mongodbUri: targetUri, dbSetupCompleted: true, dbMode: mode });
+    await seedConnectedDatabase();
+    return {
+      ok: true,
+      maskedUri: maskMongoUri(targetUri),
+      dbMode: mode,
+      dbSetupCompleted: true,
+      localMongoInstalled: isLocalMongoInstalled(),
+    };
+  });
+
+  ipcMain.handle('app:open-external', async (_event, url) => {
+    if (typeof url === 'string' && url.startsWith('https://www.mongodb.com/')) {
+      await shell.openExternal(url);
+      return { ok: true };
+    }
+    return { ok: false };
   });
 }
 

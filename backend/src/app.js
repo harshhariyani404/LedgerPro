@@ -4,6 +4,7 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const mongoose = require('mongoose');
 const env = require('./config/env');
+const { connectDatabase } = require('./config/db');
 const routes = require('./routes');
 const { sanitizeInputs } = require('./middleware/validate');
 const { apiRateLimiter } = require('./middleware/rateLimiters');
@@ -57,17 +58,22 @@ function createApp() {
 
   app.use('/api', apiRateLimiter);
 
-  app.use('/api', (req, _res, next) => {
+  app.use('/api', async (req, _res, next) => {
     if (req.path.startsWith('/health')) {
       return next();
     }
     if (mongoose.connection.readyState !== 1) {
-      return next(
-        new AppError(
-          'Database is currently disconnected. Please verify MongoDB is running and click Reconnect.',
-          503
-        )
-      );
+      if (env.nodeEnv !== 'test' && (process.env.MONGODB_URI || process.env.VERCEL)) {
+        await connectDatabase();
+      }
+      if (mongoose.connection.readyState !== 1) {
+        return next(
+          new AppError(
+            'Database is currently disconnected. Please verify MongoDB is running and click Reconnect.',
+            503
+          )
+        );
+      }
     }
     return next();
   });

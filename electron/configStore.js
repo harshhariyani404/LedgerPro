@@ -24,8 +24,9 @@ function ensureDir(dirPath) {
 function loadRuntimeConfig() {
   ensureDir(getConfigDir());
   const filePath = getRuntimeConfigPath();
+  const fileExisted = fs.existsSync(filePath);
   let config = {};
-  if (fs.existsSync(filePath)) {
+  if (fileExisted) {
     try {
       config = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     } catch {
@@ -38,8 +39,15 @@ function loadRuntimeConfig() {
     config.jwtSecret = crypto.randomBytes(48).toString('hex');
     updated = true;
   }
-  if (!config.mongodbUri) {
-    config.mongodbUri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/ledgerpro_accounts';
+  if (config.dbSetupCompleted === undefined) {
+    if (fileExisted && config.mongodbUri) {
+      config.dbSetupCompleted = true;
+      config.dbMode = config.mongodbUri.startsWith('mongodb+srv://') ? 'cloud' : 'local';
+    } else {
+      config.dbSetupCompleted = false;
+      config.dbMode = null;
+      config.mongodbUri = process.env.MONGODB_URI || '';
+    }
     updated = true;
   }
 

@@ -1,12 +1,21 @@
 import React, { useState } from 'react';
 import { Database, RefreshCw, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import DbSetupScreen from './DbSetupScreen';
 
 export default function DbDisconnectedScreen() {
   const { dbStatus, reconnectDb } = useAuth();
   const [retrying, setRetrying] = useState(false);
   const [customUri, setCustomUri] = useState('');
   const [uriMessage, setUriMessage] = useState('');
+
+  if (window.electronAPI?.configureDbConnection) {
+    return (
+      <DbSetupScreen
+        initialError={dbStatus?.lastError || 'Cannot reach MongoDB server at configured URI.'}
+      />
+    );
+  }
 
   const handleRetry = async () => {
     setRetrying(true);

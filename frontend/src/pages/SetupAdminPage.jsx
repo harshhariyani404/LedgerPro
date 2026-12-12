@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ShieldPlus, Eye, EyeOff, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getApiErrorMessage } from '../services/api';
+import { DatabaseSwitchBar } from '../components/common/DbSetupScreen';
 
 export default function SetupAdminPage() {
   const { setupFirstAdmin } = useAuth();
@@ -157,6 +158,7 @@ export default function SetupAdminPage() {
             {submitting ? 'Creating Account...' : 'Create Admin & Launch'}
           </button>
         </form>
+        <DatabaseSwitchBar />
       </div>
     </div>
   );

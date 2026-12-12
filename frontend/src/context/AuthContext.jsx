@@ -8,6 +8,8 @@ export function AuthProvider({ children }) {
   const [hasAdmin, setHasAdmin] = useState(true);
   const [admin, setAdmin] = useState(null);
   const [dbStatus, setDbStatus] = useState({ connected: true, stateLabel: 'checking', lastError: null });
+  const [electronDbConfig, setElectronDbConfig] = useState(null);
+  const [switchingDb, setSwitchingDb] = useState(false);
 
   const checkHealth = useCallback(async () => {
     try {
@@ -30,6 +32,19 @@ export function AuthProvider({ children }) {
     setLoading(true);
     try {
       const { token } = await initializeApiClient();
+      if (window.electronAPI?.getDbConfigStatus) {
+        try {
+          const cfg = await window.electronAPI.getDbConfigStatus();
+          setElectronDbConfig(cfg);
+          if (!cfg?.dbSetupCompleted) {
+            setDbStatus({ connected: false, stateLabel: 'setup_required', lastError: null });
+            setLoading(false);
+            return;
+          }
+        } catch {
+          // ignore ipc config probe error
+        }
+      }
       const db = await checkHealth();
       if (!db.connected) {
         setLoading(false);
@@ -108,6 +123,32 @@ export function AuthProvider({ children }) {
     return db;
   };
 
+  const configureDesktopDb = async ({ mode, uri }) => {
+    if (!window.electronAPI?.configureDbConnection) {
+      return { ok: false, error: 'Desktop database configuration is unavailable.' };
+    }
+    const res = await window.electronAPI.configureDbConnection({ mode, uri });
+    if (res?.ok) {
+      await persistToken(null);
+      setAdmin(null);
+      setElectronDbConfig((prev) => ({
+        ...(prev || {}),
+        maskedUri: res.maskedUri,
+        dbMode: res.dbMode,
+        dbSetupCompleted: true,
+        localMongoInstalled: res.localMongoInstalled,
+      }));
+      setSwitchingDb(false);
+      await bootstrap();
+    } else if (res) {
+      setElectronDbConfig((prev) => ({
+        ...(prev || {}),
+        localMongoInstalled: res.localMongoInstalled ?? prev?.localMongoInstalled,
+      }));
+    }
+    return res;
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -116,6 +157,11 @@ export function AuthProvider({ children }) {
         admin,
         isAuthenticated: Boolean(admin),
         dbStatus,
+        electronDbConfig,
+        switchingDb,
+        openDbSetupScreen: () => setSwitchingDb(true),
+        closeDbSetupScreen: () => setSwitchingDb(false),
+        configureDesktopDb,
         checkHealth,
         reconnectDb,
         setupFirstAdmin,

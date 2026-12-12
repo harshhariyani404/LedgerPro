@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Lock, User, Eye, EyeOff, ShieldCheck, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getApiErrorMessage } from '../services/api';
+import { DatabaseSwitchBar } from '../components/common/DbSetupScreen';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -97,6 +98,7 @@ export default function LoginPage() {
             {submitting ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
+        <DatabaseSwitchBar />
       </div>
     </div>
   );

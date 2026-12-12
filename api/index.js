@@ -1,25 +1,33 @@
+const mongoose = require('mongoose');
 const { connectDatabase } = require('../backend/src/config/db');
 const { createApp } = require('../backend/src/app');
 const { getOrCreateSettings } = require('../backend/src/services/settingsService');
 const { ensureDefaultMasterData } = require('../backend/src/services/masterDataService');
 
 const app = createApp();
-let initPromise = null;
+let seeded = false;
+let seedPromise = null;
 
 async function ensureReady() {
-  if (!initPromise) {
-    initPromise = (async () => {
-      const dbStatus = await connectDatabase();
-      if (!dbStatus.connected) {
-        throw new Error(dbStatus.lastError || 'Failed to connect to MongoDB');
-      }
-      await Promise.all([getOrCreateSettings(), ensureDefaultMasterData()]);
-    })().catch((err) => {
-      initPromise = null;
-      throw err;
-    });
+  if (mongoose.connection.readyState !== 1) {
+    const dbStatus = await connectDatabase();
+    if (!dbStatus.connected) {
+      throw new Error(dbStatus.lastError || 'Failed to connect to MongoDB');
+    }
   }
-  return initPromise;
+  if (!seeded) {
+    if (!seedPromise) {
+      seedPromise = Promise.all([getOrCreateSettings(), ensureDefaultMasterData()])
+        .then(() => {
+          seeded = true;
+        })
+        .catch((err) => {
+          seedPromise = null;
+          throw err;
+        });
+    }
+    await seedPromise;
+  }
 }
 
 module.exports = async (req, res) => {
