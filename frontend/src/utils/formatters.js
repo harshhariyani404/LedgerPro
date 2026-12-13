@@ -72,8 +72,11 @@ export function getStatusBadgeClass(statusOrRemark) {
   if (key === 'HOLD') {
     return 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-800';
   }
-  if (key === 'CANCELLED' || key === 'CANCELED' || key === 'ARCHIVED') {
+  if (key === 'CANCELLED' || key === 'CANCELED' || key === 'INACTIVE') {
     return 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800';
+  }
+  if (key === 'ARCHIVED') {
+    return 'bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700';
   }
   return 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
 }

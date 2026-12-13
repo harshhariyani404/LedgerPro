@@ -70,13 +70,13 @@ export default function SettlementsPage() {
       {/* 3 Focused Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white dark:bg-[#0F2419] rounded-2xl border border-[#8FBC8F]/35 p-5">
-          <span className="text-xs font-medium text-slate-500">Need to Pay Clients</span>
+          <span className="text-xs font-medium text-slate-500">Clients Dena</span>
           <div className="text-2xl font-bold text-amber-600 mt-1.5 tabular-nums">
             {formatCurrency(payTakeTotals.totalToPayClient, settings)}
           </div>
         </div>
         <div className="bg-[#2E8B57] text-white rounded-2xl p-5 shadow-sm">
-          <span className="text-xs font-medium text-[#F0FFF0]/85">Need to Take From Clients</span>
+          <span className="text-xs font-medium text-[#F0FFF0]/85">Clients Lena</span>
           <div className="text-2xl font-bold mt-1.5 tabular-nums">
             {formatCurrency(payTakeTotals.totalToTakeFromClient, settings)}
           </div>
@@ -181,7 +181,7 @@ export default function SettlementsPage() {
                     <th className="px-4 py-3 text-right">Credit Left</th>
                     <th className="px-4 py-3 text-right">Our Share</th>
                     <th className="px-4 py-3 text-right">Settled</th>
-                    <th className="px-4 py-3 text-center">Remaining Pay / Take</th>
+                    <th className="px-4 py-3 text-center">Remaining Lena / Dena</th>
                     <th className="px-4 py-3 text-center">Status</th>
                     <th className="px-4 py-3 text-right">Action</th>
                   </tr>
@@ -197,7 +197,16 @@ export default function SettlementsPage() {
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 font-semibold">{r.username}</td>
+                      <td className="px-4 py-3 font-semibold">
+                        <div className="flex items-center gap-1.5">
+                          <span>{r.username}</span>
+                          {r.client?.status === 'inactive' && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800">
+                              Inactive
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="px-4 py-3">{r.site}</td>
                       <td className="px-4 py-3 text-right tabular-nums text-slate-600 dark:text-slate-300">
                         {formatNumber(r.totalCredit, settings)}
@@ -212,11 +221,11 @@ export default function SettlementsPage() {
                         <div className="flex flex-col items-center gap-1">
                           {r.payTake?.direction === 'PAY_TO_CLIENT' ? (
                             <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                              Pay {formatCurrency(r.payTake.amount, settings)}
+                              Dena {formatCurrency(r.payTake.amount, settings)}
                             </span>
                           ) : r.payTake?.direction === 'TAKE_FROM_CLIENT' ? (
                             <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F0FFF0] text-[#2E8B57] border border-[#8FBC8F]">
-                              Take {formatCurrency(r.payTake.amount, settings)}
+                              Lena {formatCurrency(r.payTake.amount, settings)}
                             </span>
                           ) : (
                             'Settled'
@@ -261,7 +270,7 @@ export default function SettlementsPage() {
                     <th className="px-4 py-3 text-right">Credit Left</th>
                     <th className="px-4 py-3 text-right">Our Share</th>
                     <th className="px-4 py-3 text-right">Settled</th>
-                    <th className="px-4 py-3 text-center">Remaining Pay / Take</th>
+                    <th className="px-4 py-3 text-center">Remaining Lena / Dena</th>
                     <th className="px-4 py-3 text-center">Status</th>
                     <th className="px-4 py-3 text-right">Action</th>
                   </tr>
@@ -277,7 +286,16 @@ export default function SettlementsPage() {
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 font-semibold">{r.username}</td>
+                      <td className="px-4 py-3 font-semibold">
+                        <div className="flex items-center gap-1.5">
+                          <span>{r.username}</span>
+                          {r.client?.status === 'inactive' && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800">
+                              Inactive
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="px-4 py-3">{r.site}</td>
                       <td className="px-4 py-3 text-right tabular-nums text-slate-600 dark:text-slate-300">
                         {formatNumber(r.totalCredit, settings)}
@@ -292,11 +310,11 @@ export default function SettlementsPage() {
                         <div className="flex flex-col items-center gap-1">
                           {r.payTake?.direction === 'PAY_TO_CLIENT' ? (
                             <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                              Pay {formatCurrency(r.payTake.amount, settings)}
+                              Dena {formatCurrency(r.payTake.amount, settings)}
                             </span>
                           ) : r.payTake?.direction === 'TAKE_FROM_CLIENT' ? (
                             <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F0FFF0] text-[#2E8B57] border border-[#8FBC8F]">
-                              Take {formatCurrency(r.payTake.amount, settings)}
+                              Lena {formatCurrency(r.payTake.amount, settings)}
                             </span>
                           ) : (
                             <span className="text-slate-400">Settled</span>
@@ -335,8 +353,8 @@ export default function SettlementsPage() {
                     <th className="px-4 py-3 text-left">Client</th>
                     <th className="px-4 py-3 text-right">Credit Left</th>
                     <th className="px-4 py-3 text-right">Settled</th>
-                    <th className="px-4 py-3 text-right">Need to Pay</th>
-                    <th className="px-4 py-3 text-right">Need to Take</th>
+                    <th className="px-4 py-3 text-right">Dena</th>
+                    <th className="px-4 py-3 text-right">Lena</th>
                     <th className="px-4 py-3 text-center">Net Pending</th>
                     <th className="px-4 py-3 text-right">Action</th>
                   </tr>
@@ -345,7 +363,15 @@ export default function SettlementsPage() {
                   {clientWise.map((c, idx) => (
                     <tr key={`${c.username}-${idx}`}>
                       <td className="px-4 py-3 font-semibold">
-                        {c.clientName} <span className="font-mono text-slate-400">({c.username})</span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span>{c.clientName}</span>
+                          <span className="font-mono text-slate-400">({c.username})</span>
+                          {c.clientStatus === 'inactive' && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800">
+                              Inactive
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums text-slate-600 dark:text-slate-300">
                         {formatNumber(c.totalCredit || 0, settings)}
@@ -362,11 +388,11 @@ export default function SettlementsPage() {
                       <td className="px-4 py-3 text-center">
                         {c.netDirection === 'PAY_TO_CLIENT' ? (
                           <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                            Pay {formatCurrency(c.netAmount, settings)}
+                            Dena {formatCurrency(c.netAmount, settings)}
                           </span>
                         ) : c.netDirection === 'TAKE_FROM_CLIENT' ? (
                           <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F0FFF0] text-[#2E8B57] border border-[#8FBC8F]">
-                            Take {formatCurrency(c.netAmount, settings)}
+                            Lena {formatCurrency(c.netAmount, settings)}
                           </span>
                         ) : (
                           <span className="text-slate-400">Settled</span>
@@ -401,7 +427,7 @@ export default function SettlementsPage() {
                   <th className="px-4 py-3 text-left">Username</th>
                   <th className="px-4 py-3 text-center">Status</th>
                   <th className="px-4 py-3 text-right">Amount</th>
-                  <th className="px-4 py-3 text-left">User / Partner Gets</th>
+                  <th className="px-4 py-3 text-left">User / Partner Lena</th>
                   <th className="px-4 py-3 text-left">Format / Method</th>
                   <th className="px-4 py-3 text-left">Notes</th>
                 </tr>
@@ -421,7 +447,16 @@ export default function SettlementsPage() {
                         </div>
                       )}
                     </td>
-                    <td className="px-4 py-3 font-semibold">{h.username}</td>
+                    <td className="px-4 py-3 font-semibold">
+                      <div className="flex items-center gap-1.5">
+                        <span>{h.username}</span>
+                        {h.client?.status === 'inactive' && (
+                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800">
+                            Inactive
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-4 py-3 text-center">
                       <StatusBadge value={h.newStatus} />
                     </td>

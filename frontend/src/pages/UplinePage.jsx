@@ -74,18 +74,18 @@ export default function UplinePage() {
           </div>
         </div>
         <div className="bg-white dark:bg-[#0F2419] rounded-2xl border border-[#8FBC8F]/35 p-5">
-          <div className="text-xs font-medium text-slate-500">Need to Pay Upline</div>
+          <div className="text-xs font-medium text-slate-500">Upline Dena</div>
           <div className="text-2xl font-bold text-amber-600 mt-1.5 tabular-nums">
             {formatCurrency(totals.totalToPayUpline || 0, settings)}
           </div>
-          <div className="text-[11px] text-slate-400 mt-1">Pending outgoing to upline</div>
+          <div className="text-[11px] text-slate-400 mt-1">Pending dena to upline</div>
         </div>
         <div className="bg-[#2E8B57] text-white rounded-2xl p-5 shadow-sm">
-          <div className="text-xs font-medium text-[#F0FFF0]/85">Need to Receive From Upline</div>
+          <div className="text-xs font-medium text-[#F0FFF0]/85">Upline Lena</div>
           <div className="text-2xl font-bold mt-1.5 tabular-nums">
             {formatCurrency(totals.totalToReceiveFromUpline || 0, settings)}
           </div>
-          <div className="text-[11px] text-[#F0FFF0]/80 mt-1">Pending receivable from upline</div>
+          <div className="text-[11px] text-[#F0FFF0]/80 mt-1">Pending lena from upline</div>
         </div>
         <div className="bg-white dark:bg-[#0F2419] rounded-2xl border border-[#8FBC8F]/35 p-5">
           <div className="text-xs font-medium text-slate-500">Net Upline Balance</div>
@@ -99,9 +99,9 @@ export default function UplinePage() {
             }`}
           >
             {totals.netDirection === 'PAY_TO_UPLINE'
-              ? `Pay ${formatCurrency(totals.netAmount || 0, settings)}`
+              ? `Dena ${formatCurrency(totals.netAmount || 0, settings)}`
               : totals.netDirection === 'RECEIVE_FROM_UPLINE'
-              ? `Get ${formatCurrency(totals.netAmount || 0, settings)}`
+              ? `Lena ${formatCurrency(totals.netAmount || 0, settings)}`
               : 'Settled'}
           </div>
           <div className="text-[11px] text-slate-400 mt-1">{totals.totalRecords || 0} record(s)</div>
@@ -187,8 +187,8 @@ export default function UplinePage() {
                   <th className="px-4 py-3 text-right">Records</th>
                   <th className="px-4 py-3 text-right">Final Points</th>
                   <th className="px-4 py-3 text-right">Upline Amount</th>
-                  <th className="px-4 py-3 text-right">Pay Upline</th>
-                  <th className="px-4 py-3 text-right">Receive From Upline</th>
+                  <th className="px-4 py-3 text-right">Upline Dena</th>
+                  <th className="px-4 py-3 text-right">Upline Lena</th>
                   <th className="px-4 py-3 text-center">Net</th>
                 </tr>
               </thead>
@@ -215,11 +215,11 @@ export default function UplinePage() {
                     <td className="px-4 py-3 text-center">
                       {sb.netDirection === 'PAY_TO_UPLINE' ? (
                         <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                          Pay {formatCurrency(sb.netAmount, settings)}
+                          Dena {formatCurrency(sb.netAmount, settings)}
                         </span>
                       ) : sb.netDirection === 'RECEIVE_FROM_UPLINE' ? (
                         <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F0FFF0] text-[#2E8B57] border border-[#8FBC8F]">
-                          Get {formatCurrency(sb.netAmount, settings)}
+                          Lena {formatCurrency(sb.netAmount, settings)}
                         </span>
                       ) : (
                         <span className="text-slate-400">Settled</span>
@@ -253,7 +253,7 @@ export default function UplinePage() {
                   <th className="px-4 py-3 text-right">Final Points</th>
                   <th className="px-4 py-3 text-right">Upline %</th>
                   <th className="px-4 py-3 text-right">Upline Amount</th>
-                  <th className="px-4 py-3 text-center">Pay / Receive</th>
+                  <th className="px-4 py-3 text-center">Lena / Dena</th>
                   <th className="px-4 py-3 text-center">Status</th>
                   <th className="px-4 py-3 text-right">Action</th>
                 </tr>
@@ -282,11 +282,11 @@ export default function UplinePage() {
                     <td className="px-4 py-3 text-center">
                       {r.uplinePayTake?.direction === 'PAY_TO_UPLINE' ? (
                         <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                          Pay Upline {formatCurrency(r.uplinePayTake.amount, settings)}
+                          Dena Upline {formatCurrency(r.uplinePayTake.amount, settings)}
                         </span>
                       ) : r.uplinePayTake?.direction === 'RECEIVE_FROM_UPLINE' ? (
                         <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F0FFF0] text-[#2E8B57] border border-[#8FBC8F]">
-                          Get {formatCurrency(r.uplinePayTake.amount, settings)}
+                          Lena {formatCurrency(r.uplinePayTake.amount, settings)}
                         </span>
                       ) : (
                         <span className="text-slate-400">Settled</span>

@@ -14,7 +14,8 @@ const PAGE_TITLES = {
     subtitle: 'One row per user — tokens given, current balance, partner splits & instant settlement',
   },
   clients: { title: 'Clients & Partners', subtitle: 'Client defaults, partner splits & ledgers' },
-  settlements: { title: 'Settlements', subtitle: 'Pay/take balances, methods & settlement history' },
+  settlements: { title: 'Settlements', subtitle: 'Lena / Dena balances, methods & settlement history' },
+  bonuses: { title: 'Bonus', subtitle: 'Manual record of bonuses given by partners to clients (display only)' },
   reports: { title: 'Reports', subtitle: 'Summaries & Excel, CSV, PDF exports' },
   settings: { title: 'Settings', subtitle: 'Master data, rules, backups & security' },
 };

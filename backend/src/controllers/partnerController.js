@@ -1,4 +1,5 @@
 const partnerService = require('../services/partnerService');
+const exportService = require('../services/exportService');
 const { asyncHandler } = require('../middleware/errorHandler');
 
 const listPartners = asyncHandler(async (req, res) => {
@@ -43,6 +44,23 @@ const deletePartnerTransfer = asyncHandler(async (req, res) => {
   res.json({ success: true, data: result });
 });
 
+const exportPartnersReport = asyncHandler(async (req, res) => {
+  const file = await exportService.exportPartnersReport({
+    search: req.query.search || '',
+    status: req.query.status || 'active',
+  });
+  res.setHeader('Content-Type', file.contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+  res.send(file.buffer);
+});
+
+const exportPartnerLedger = asyncHandler(async (req, res) => {
+  const file = await exportService.exportPartnerLedger({ partnerId: req.params.id });
+  res.setHeader('Content-Type', file.contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+  res.send(file.buffer);
+});
+
 module.exports = {
   listPartners,
   listPartnerOptions,
@@ -52,4 +70,6 @@ module.exports = {
   deleteOrArchivePartner,
   createPartnerTransfer,
   deletePartnerTransfer,
+  exportPartnersReport,
+  exportPartnerLedger,
 };

@@ -12,6 +12,7 @@ const settlementRoutes = require('./settlementRoutes');
 const reportRoutes = require('./reportRoutes');
 const activityLogRoutes = require('./activityLogRoutes');
 const backupRoutes = require('./backupRoutes');
+const bonusRoutes = require('./bonusRoutes');
 
 const router = express.Router();
 
@@ -42,5 +43,6 @@ router.use('/settlements', settlementRoutes);
 router.use('/reports', reportRoutes);
 router.use('/activity-logs', activityLogRoutes);
 router.use('/backups', backupRoutes);
+router.use('/bonuses', bonusRoutes);
 
 module.exports = router;

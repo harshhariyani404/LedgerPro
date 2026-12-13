@@ -363,6 +363,7 @@ export default function ClientFormModal({ open, onClose, initialClient, onSaved 
               className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             >
               <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
               <option value="archived">Archived</option>
             </select>
           </div>
@@ -463,6 +464,11 @@ export default function ClientFormModal({ open, onClose, initialClient, onSaved 
                 </div>
               ))}
             </div>
+          )}
+          {initialClient && (
+            <p className="text-[11px] text-slate-500 pt-1">
+              Partner changes apply only to future new records — past transactions and settled records stay unchanged, and the change date will be saved in Client History.
+            </p>
           )}
         </div>
 

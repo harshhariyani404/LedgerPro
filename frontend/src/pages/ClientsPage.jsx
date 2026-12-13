@@ -8,8 +8,10 @@ import {
   Trash2,
   Eye,
   Users,
+  Power,
+  Download,
 } from 'lucide-react';
-import { api, getApiErrorMessage } from '../services/api';
+import { api, downloadAuthenticatedFile, getApiErrorMessage } from '../services/api';
 import { useSettings } from '../context/SettingsContext';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency, formatNumber } from '../utils/formatters';
@@ -25,14 +27,16 @@ export default function ClientsPage() {
   const toast = useToast();
 
   const [clients, setClients] = useState([]);
+  const [counts, setCounts] = useState({ active: 0, inactive: 0, archived: 0 });
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('active');
+  const [statusFilter, setStatusFilter] = useState('non_archived');
   const [formOpen, setFormOpen] = useState(false);
   const [editingClient, setEditingClient] = useState(null);
   const [viewClientId, setViewClientId] = useState(null);
   const [confirmAction, setConfirmAction] = useState(null);
   const [acting, setActing] = useState(false);
+  const [togglingId, setTogglingId] = useState(null);
 
   const fetchClients = useCallback(async () => {
     setLoading(true);
@@ -41,6 +45,9 @@ export default function ClientsPage() {
         params: { search: search.trim(), status: statusFilter, limit: 100 },
       });
       setClients(res.data?.data?.items || []);
+      if (res.data?.data?.counts) {
+        setCounts(res.data.data.counts);
+      }
     } catch (err) {
       toast.error(getApiErrorMessage(err, 'Failed to load clients.'));
     } finally {
@@ -76,6 +83,48 @@ export default function ClientsPage() {
     }
   };
 
+  const handleToggleActive = async (client) => {
+    const nextStatus = client.status === 'inactive' ? 'active' : 'inactive';
+    setTogglingId(client._id);
+    try {
+      await api.patch(`/clients/${client._id}/status`, { status: nextStatus });
+      toast.success(
+        `"${client.clientName}" marked as ${nextStatus === 'active' ? 'Active' : 'Inactive'}.`
+      );
+      fetchClients();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to update client status.'));
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleExportAllClients = async () => {
+    try {
+      await downloadAuthenticatedFile(
+        '/clients/export',
+        { search: search.trim(), status: statusFilter },
+        'clients-ledger-report.xlsx'
+      );
+      toast.success('Clients ledger report exported.');
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to export clients report.'));
+    }
+  };
+
+  const handleExportClientLedger = async (client) => {
+    try {
+      await downloadAuthenticatedFile(
+        `/clients/${client._id}/export`,
+        {},
+        `${client.username || 'client'}-ledger.xlsx`
+      );
+      toast.success(`Exported ledger for "${client.clientName}".`);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to export client ledger.'));
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Toolbar */}
@@ -96,23 +145,46 @@ export default function ClientsPage() {
             onChange={(e) => setStatusFilter(e.target.value)}
             className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
           >
-            <option value="active">Active Clients</option>
-            <option value="archived">Archived Clients</option>
+            <option value="non_archived">
+              Active & Inactive ({counts.active + counts.inactive})
+            </option>
+            <option value="active">Active Only ({counts.active})</option>
+            <option value="inactive">Inactive Only ({counts.inactive})</option>
+            <option value="archived">Archived ({counts.archived})</option>
             <option value="all">All Clients</option>
           </select>
+          {counts.inactive > 0 && statusFilter !== 'inactive' && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter('inactive')}
+              className="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800 text-[11px] font-semibold hover:opacity-90"
+            >
+              {counts.inactive} Inactive
+            </button>
+          )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setEditingClient(null);
-            setFormOpen(true);
-          }}
-          className="px-4 py-2 rounded-xl bg-[#3CB371] hover:bg-[#2E8B57] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
-        >
-          <Plus className="w-4 h-4" />
-          Add Client
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportAllClients}
+            className="px-3.5 py-2 rounded-xl border border-[#8FBC8F] bg-[#F0FFF0] hover:bg-[#E2F8E2] text-[#2E8B57] dark:bg-[#173526] dark:text-[#8FBC8F] text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Download className="w-4 h-4" />
+            Export Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingClient(null);
+              setFormOpen(true);
+            }}
+            className="px-4 py-2 rounded-xl bg-[#3CB371] hover:bg-[#2E8B57] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+          >
+            <Plus className="w-4 h-4" />
+            Add Client
+          </button>
+        </div>
       </div>
 
       {/* Clients Table */}
@@ -149,16 +221,25 @@ export default function ClientsPage() {
                   <th className="px-4 py-3.5 text-right font-semibold">Default Share</th>
                   <th className="px-4 py-3.5 text-right font-semibold">Records</th>
                   <th className="px-4 py-3.5 text-right font-semibold">Total Share</th>
-                  <th className="px-4 py-3.5 text-right font-semibold">Pay / Take</th>
+                  <th className="px-4 py-3.5 text-right font-semibold">Lena / Dena</th>
                   <th className="px-4 py-3.5 text-center font-semibold">Status</th>
                   <th className="px-4 py-3.5 text-right font-semibold">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {clients.map((c) => (
-                  <tr key={c._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                  <tr
+                    key={c._id}
+                    className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 ${
+                      c.status === 'inactive' ? 'bg-rose-50/35 dark:bg-rose-950/15' : ''
+                    }`}
+                  >
                     <td className="px-4 py-3.5 font-semibold text-slate-900 dark:text-white">
-                      {c.clientName}
+                      <div className="flex items-center gap-2">
+                        <span className={c.status === 'inactive' ? 'text-slate-500 dark:text-slate-400' : ''}>
+                          {c.clientName}
+                        </span>
+                      </div>
                     </td>
                     <td className="px-4 py-3.5 font-mono text-slate-600 dark:text-slate-300">
                       {c.username}
@@ -194,21 +275,52 @@ export default function ClientsPage() {
                     <td className="px-4 py-3.5 text-right font-semibold tabular-nums">
                       {c.stats?.netDirection === 'PAY_TO_CLIENT' ? (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800">
-                          Pay {formatCurrency(c.stats.netAmount, settings)}
+                          Dena {formatCurrency(c.stats.netAmount, settings)}
                         </span>
                       ) : c.stats?.netDirection === 'TAKE_FROM_CLIENT' ? (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800">
-                          Take {formatCurrency(c.stats.netAmount, settings)}
+                          Lena {formatCurrency(c.stats.netAmount, settings)}
                         </span>
                       ) : (
                         <span className="text-slate-400">Settled</span>
                       )}
                     </td>
                     <td className="px-4 py-3.5 text-center">
-                      <StatusBadge value={c.status} />
+                      {c.status === 'archived' ? (
+                        <StatusBadge value={c.status} />
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={togglingId === c._id}
+                          onClick={() => handleToggleActive(c)}
+                          title={
+                            c.status === 'inactive'
+                              ? 'Click to mark Active'
+                              : 'Click to mark Inactive'
+                          }
+                          className="inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer hover:opacity-85 transition-opacity"
+                        >
+                          <StatusBadge value={c.status || 'active'} />
+                        </button>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-right">
                       <div className="inline-flex items-center gap-1">
+                        {c.status !== 'archived' && (
+                          <button
+                            type="button"
+                            disabled={togglingId === c._id}
+                            onClick={() => handleToggleActive(c)}
+                            title={c.status === 'inactive' ? 'Mark Active' : 'Mark Inactive'}
+                            className={`p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 ${
+                              c.status === 'inactive'
+                                ? 'text-emerald-600 hover:text-emerald-700'
+                                : 'text-rose-500 hover:text-rose-600'
+                            }`}
+                          >
+                            <Power className="w-4 h-4" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setViewClientId(c._id)}
@@ -216,6 +328,14 @@ export default function ClientsPage() {
                           className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
                           <Eye className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleExportClientLedger(c)}
+                          title="Export Client Ledger (Excel)"
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-[#2E8B57] hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          <Download className="w-4 h-4" />
                         </button>
                         <button
                           type="button"

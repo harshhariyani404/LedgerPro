@@ -49,7 +49,7 @@ const applicationSettingsSchema = new mongoose.Schema(
     },
     availableShareLabels: {
       type: [String],
-      default: ['OUR SHARE', 'FINAL LEN / DEN', 'NET SHARE'],
+      default: ['OUR SHARE', 'FINAL LENA / DENA', 'NET SHARE'],
     },
     calculationConfig: {
       finalPointsFormula: {

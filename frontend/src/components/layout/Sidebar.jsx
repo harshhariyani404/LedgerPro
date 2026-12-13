@@ -4,6 +4,7 @@ import {
   Users,
   Landmark,
   BarChart3,
+  Gift,
   Settings,
   ShieldCheck,
   ChevronLeft,
@@ -16,6 +17,7 @@ export const NAV_ITEMS = [
   { id: 'dashboard', label: 'Accounts', icon: Table2 },
   { id: 'clients', label: 'Clients & Partners', icon: Users },
   { id: 'settlements', label: 'Settlements', icon: Landmark },
+  { id: 'bonuses', label: 'Bonus', icon: Gift },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];

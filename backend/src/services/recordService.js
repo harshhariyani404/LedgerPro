@@ -129,7 +129,12 @@ function enrichRecordPartnerPayTake(record, convention) {
   };
 }
 
-async function findExistingUserRecord({ clientId = null, username = '', excludeId = null } = {}) {
+async function findExistingUserRecord({
+  clientId = null,
+  username = '',
+  excludeId = null,
+  onlyOpen = true,
+} = {}) {
   const orConditions = [];
   if (clientId && mongoose.isValidObjectId(clientId)) {
     orConditions.push({ client: new mongoose.Types.ObjectId(clientId) });
@@ -142,6 +147,7 @@ async function findExistingUserRecord({ clientId = null, username = '', excludeI
 
   const query = {
     isDeleted: false,
+    ...(onlyOpen ? { settlementStatus: { $in: ['PENDING', 'HOLD'] } } : {}),
     $or: orConditions,
   };
   if (excludeId && mongoose.isValidObjectId(excludeId)) {
@@ -155,7 +161,7 @@ async function findExistingUserRecord({ clientId = null, username = '', excludeI
 }
 
 async function findPotentialDuplicate({ clientId = null, username, excludeId = null }) {
-  return findExistingUserRecord({ clientId, username, excludeId });
+  return findExistingUserRecord({ clientId, username, excludeId, onlyOpen: false });
 }
 
 async function previewCalculation(payload) {

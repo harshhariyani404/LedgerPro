@@ -88,9 +88,56 @@ const clientSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['active', 'archived'],
+      enum: ['active', 'inactive', 'archived'],
       default: 'active',
       index: true,
+    },
+    partnerHistory: {
+      type: [
+        new mongoose.Schema(
+          {
+            changedAt: { type: Date, default: Date.now },
+            action: {
+              type: String,
+              enum: ['CREATED', 'PARTNERS_UPDATED', 'STATUS_CHANGED', 'UPDATED'],
+              default: 'UPDATED',
+            },
+            summary: { type: String, default: '', trim: true, maxlength: 500 },
+            previousPartners: {
+              type: [
+                new mongoose.Schema(
+                  {
+                    partnerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Partner', default: null },
+                    partnerName: { type: String, default: '', trim: true },
+                    sharePercentage: { type: Number, default: 0 },
+                  },
+                  { _id: false }
+                ),
+              ],
+              default: [],
+            },
+            newPartners: {
+              type: [
+                new mongoose.Schema(
+                  {
+                    partnerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Partner', default: null },
+                    partnerName: { type: String, default: '', trim: true },
+                    sharePercentage: { type: Number, default: 0 },
+                  },
+                  { _id: false }
+                ),
+              ],
+              default: [],
+            },
+            previousSharePercentage: { type: Number, default: null },
+            newSharePercentage: { type: Number, default: null },
+            previousStatus: { type: String, default: '' },
+            newStatus: { type: String, default: '' },
+          },
+          { _id: true }
+        ),
+      ],
+      default: [],
     },
     isDeleted: {
       type: Boolean,

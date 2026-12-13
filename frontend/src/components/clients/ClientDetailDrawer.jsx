@@ -4,7 +4,7 @@ import { X, Download } from 'lucide-react';
 import { api, downloadAuthenticatedFile, getApiErrorMessage } from '../../services/api';
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
-import { formatCurrency, formatDate, formatNumber, areDifferentDates } from '../../utils/formatters';
+import { formatCurrency, formatDate, formatDateTime, formatNumber, areDifferentDates } from '../../utils/formatters';
 import StatusBadge from '../common/StatusBadge';
 import LoadingSpinner from '../common/LoadingSpinner';
 import EmptyState from '../common/EmptyState';
@@ -43,15 +43,17 @@ export default function ClientDetailDrawer({ clientId, onClose }) {
   const partnerBreakdown = data?.partnerBreakdown || [];
   const records = data?.records || [];
   const settlementHistory = data?.settlementHistory || [];
+  const clientHistory = data?.clientHistory || [];
+  const bonuses = data?.bonuses || [];
 
   const handleExportClientRecords = async () => {
     try {
       await downloadAuthenticatedFile(
-        '/records/export',
-        { format: 'xlsx', clientId },
-        `${client?.username || 'client'}-records.xlsx`
+        `/clients/${clientId}/export`,
+        {},
+        `${client?.username || 'client'}-ledger.xlsx`
       );
-      toast.success('Client records exported.');
+      toast.success('Client ledger Excel exported.');
     } catch (err) {
       toast.error(getApiErrorMessage(err));
     }
@@ -73,8 +75,9 @@ export default function ClientDetailDrawer({ clientId, onClose }) {
       <div className="w-full max-w-3xl bg-white dark:bg-[#0F2419] h-full shadow-2xl border-l border-[#8FBC8F]/40 flex flex-col">
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div>
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-              {client?.clientName || 'Client Ledger'}
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <span>{client?.clientName || 'Client Ledger'}</span>
+              {client?.status && client.status !== 'active' && <StatusBadge value={client.status} />}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Username: <span className="font-mono">{client?.username}</span> • Default Share:{' '}
@@ -129,10 +132,10 @@ export default function ClientDetailDrawer({ clientId, onClose }) {
                   </div>
                   <div className="text-[10px] text-emerald-700/85 dark:text-emerald-300/85 mt-0.5 space-y-0.5">
                     {totals.settledToUser > 0 && (
-                      <div>User Got {formatCurrency(totals.settledToUser, settings)}</div>
+                      <div>User Lena {formatCurrency(totals.settledToUser, settings)}</div>
                     )}
                     {totals.settledFromUser > 0 && (
-                      <div>Partners / Co. Got {formatCurrency(totals.settledFromUser, settings)}</div>
+                      <div>Partners / Co. Lena {formatCurrency(totals.settledFromUser, settings)}</div>
                     )}
                     {!(totals.settledToUser > 0) && !(totals.settledFromUser > 0) && (
                       <div>{formatNumber(totals.totalRecords, settings)} record(s)</div>
@@ -175,9 +178,9 @@ export default function ClientDetailDrawer({ clientId, onClose }) {
                     }`}
                   >
                     {totals.netDirection === 'PAY_TO_CLIENT'
-                      ? 'Need to Pay Client'
+                      ? 'Client Dena'
                       : totals.netDirection === 'TAKE_FROM_CLIENT'
-                      ? 'Need to Take From Client'
+                      ? 'Client Lena'
                       : 'Balance Status'}
                   </div>
                   <div className="text-lg font-bold mt-0.5 tabular-nums">
@@ -191,7 +194,7 @@ export default function ClientDetailDrawer({ clientId, onClose }) {
               {partnerBreakdown.length > 0 && (
                 <div>
                   <h4 className="text-sm font-bold text-[#2E8B57] dark:text-[#8FBC8F] mb-2.5">
-                    Individual Partner Pay / Take Breakdown
+                    Individual Partner Lena / Dena Breakdown
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {partnerBreakdown.map((pb) => (
@@ -212,25 +215,25 @@ export default function ClientDetailDrawer({ clientId, onClose }) {
                           {pb.gotAmount > 0 && (
                             <div>
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                Got {formatCurrency(pb.gotAmount, settings)}
+                                Lena {formatCurrency(pb.gotAmount, settings)}
                               </span>
                             </div>
                           )}
                           {pb.paidAmount > 0 && (
                             <div>
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
-                                Paid User {formatCurrency(pb.paidAmount, settings)}
+                                Dena User {formatCurrency(pb.paidAmount, settings)}
                               </span>
                             </div>
                           )}
                           <div>
                             {pb.netDirection === 'PAY_TO_CLIENT' ? (
                               <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                                Partner Pays {formatCurrency(pb.netAmount, settings)}
+                                Partner Dena {formatCurrency(pb.netAmount, settings)}
                               </span>
                             ) : pb.netDirection === 'TAKE_FROM_CLIENT' ? (
                               <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white text-[#2E8B57] border border-[#8FBC8F]">
-                                Partner Gets {formatCurrency(pb.netAmount, settings)}
+                                Partner Lena {formatCurrency(pb.netAmount, settings)}
                               </span>
                             ) : (
                               <span className="text-xs text-slate-500 font-medium">All Settled</span>
@@ -311,7 +314,7 @@ export default function ClientDetailDrawer({ clientId, onClose }) {
                         <tr>
                           <th className="px-3 py-2.5 text-left">Date</th>
                           <th className="px-3 py-2.5 text-right">Amount</th>
-                          <th className="px-3 py-2.5 text-left">User / Partner Gets</th>
+                          <th className="px-3 py-2.5 text-left">User / Partner Lena</th>
                           <th className="px-3 py-2.5 text-left">Method</th>
                           <th className="px-3 py-2.5 text-center">Status</th>
                         </tr>
@@ -350,6 +353,125 @@ export default function ClientDetailDrawer({ clientId, onClose }) {
                   </div>
                 </div>
               )}
+
+              {bonuses.length > 0 && (
+                <div>
+                  <h4 className="text-sm font-bold text-[#2E8B57] dark:text-[#8FBC8F] mb-3">
+                    Partner Bonus Given ({bonuses.length}) <span className="text-[11px] font-normal text-slate-400">• Info Only</span>
+                  </h4>
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase">
+                        <tr>
+                          <th className="px-3 py-2.5 text-left">Date</th>
+                          <th className="px-3 py-2.5 text-left">Partner</th>
+                          <th className="px-3 py-2.5 text-left">Bonus Label</th>
+                          <th className="px-3 py-2.5 text-right">Amount</th>
+                          <th className="px-3 py-2.5 text-left">Notes</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {bonuses.map((b) => (
+                          <tr key={b._id}>
+                            <td className="px-3 py-2.5 text-slate-500">{formatDate(b.bonusDate, settings?.dateFormat)}</td>
+                            <td className="px-3 py-2.5 font-semibold">{b.partnerNameSnapshot || 'Partner'}</td>
+                            <td className="px-3 py-2.5">{b.bonusType || 'Bonus'}</td>
+                            <td className="px-3 py-2.5 text-right font-bold tabular-nums text-[#2E8B57]">
+                              {formatCurrency(b.amount, settings)}
+                            </td>
+                            <td className="px-3 py-2.5 text-slate-500">{b.notes || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {(() => {
+                const partnerUpdates = clientHistory.filter(
+                  (ch) =>
+                    ch.action === 'PARTNERS_UPDATED' ||
+                    (ch.action === 'CREATED' && Array.isArray(ch.newPartners) && ch.newPartners.length > 0)
+                );
+                return (
+                  <div>
+                    <h4 className="text-sm font-bold text-[#2E8B57] dark:text-[#8FBC8F] mb-3">
+                      Partner Update History ({partnerUpdates.length})
+                    </h4>
+                    {partnerUpdates.length === 0 ? (
+                      <p className="text-xs text-slate-400">
+                        No partner changes recorded yet. Updates to partners will appear here with date &amp; time.
+                      </p>
+                    ) : (
+                      <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                        <table className="w-full text-xs">
+                          <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase">
+                            <tr>
+                              <th className="px-3 py-2.5 text-left">Date &amp; Time</th>
+                              <th className="px-3 py-2.5 text-left">Change</th>
+                              <th className="px-3 py-2.5 text-left">Previous Partners</th>
+                              <th className="px-3 py-2.5 text-left">Updated Partners</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {partnerUpdates.map((ch, idx) => (
+                              <tr key={ch._id || idx}>
+                                <td className="px-3 py-2.5 whitespace-nowrap text-slate-500 align-top">
+                                  {formatDateTime(ch.changedAt, settings?.dateFormat)}
+                                </td>
+                                <td className="px-3 py-2.5 align-top">
+                                  <span
+                                    className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                                      ch.action === 'CREATED'
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                                        : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
+                                    }`}
+                                  >
+                                    {ch.action === 'CREATED' ? 'Initial Partners' : 'Partners Updated'}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5 align-top">
+                                  {Array.isArray(ch.previousPartners) && ch.previousPartners.length > 0 ? (
+                                    <div className="flex flex-wrap gap-1">
+                                      {ch.previousPartners.map((p, i) => (
+                                        <span
+                                          key={`${p.partnerId || p.partnerName}-${i}`}
+                                          className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] text-slate-600 dark:text-slate-300"
+                                        >
+                                          {p.partnerName} ({p.sharePercentage}%)
+                                        </span>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400">—</span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2.5 align-top">
+                                  {Array.isArray(ch.newPartners) && ch.newPartners.length > 0 ? (
+                                    <div className="flex flex-wrap gap-1">
+                                      {ch.newPartners.map((p, i) => (
+                                        <span
+                                          key={`${p.partnerId || p.partnerName}-${i}`}
+                                          className="px-1.5 py-0.5 rounded bg-[#F0FFF0] dark:bg-[#173526] border border-[#8FBC8F]/40 text-[10px] font-semibold text-[#2E8B57] dark:text-[#8FBC8F]"
+                                        >
+                                          {p.partnerName} ({p.sharePercentage}%)
+                                        </span>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400">None</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </>
           )}
         </div>

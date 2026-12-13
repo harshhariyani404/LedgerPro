@@ -42,7 +42,10 @@ export default function QuickSettlementModal({
 
   useEffect(() => {
     if (!open) return;
-    Promise.all([api.get('/clients/options'), api.get('/partners/options')])
+    Promise.all([
+      api.get('/clients/options', { params: { includeInactive: 'true' } }),
+      api.get('/partners/options'),
+    ])
       .then(([cRes, pRes]) => {
         setClients(cRes.data?.data || []);
         setPartners(pRes.data?.data || []);
@@ -139,7 +142,7 @@ export default function QuickSettlementModal({
       open={open}
       onClose={onClose}
       title="New Direct Settlement"
-      subtitle="Settle pending balances or record an anytime Pay/Take settlement for any client."
+      subtitle="Settle pending balances or record an anytime Lena / Dena settlement for any client."
       maxWidth="max-w-lg"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -154,7 +157,7 @@ export default function QuickSettlementModal({
               <option value="">-- Custom / By Username --</option>
               {clients.map((c) => (
                 <option key={c._id} value={c._id}>
-                  {c.clientName} ({c.username})
+                  {c.clientName} ({c.username}){c.status === 'inactive' ? ' — Inactive' : ''}
                 </option>
               ))}
             </select>
@@ -182,11 +185,11 @@ export default function QuickSettlementModal({
             <span>
               {selectedBalance.netDirection === 'PAY_TO_CLIENT' ? (
                 <span className="font-bold text-amber-600">
-                  Pending: Pay {formatCurrency(selectedBalance.netAmount, settings)}
+                  Pending: Dena {formatCurrency(selectedBalance.netAmount, settings)}
                 </span>
               ) : selectedBalance.netDirection === 'TAKE_FROM_CLIENT' ? (
                 <span className="font-bold text-[#2E8B57]">
-                  Pending: Take {formatCurrency(selectedBalance.netAmount, settings)}
+                  Pending: Lena {formatCurrency(selectedBalance.netAmount, settings)}
                 </span>
               ) : (
                 <span className="text-slate-400">All pending settled</span>
@@ -203,8 +206,8 @@ export default function QuickSettlementModal({
               onChange={(e) => setForm({ ...form, direction: e.target.value })}
               className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             >
-              <option value="TAKE_FROM_CLIENT">Take From Client (Received)</option>
-              <option value="PAY_TO_CLIENT">Pay To Client (Paid)</option>
+              <option value="TAKE_FROM_CLIENT">Lena From Client</option>
+              <option value="PAY_TO_CLIENT">Dena To Client</option>
             </select>
           </div>
           <div>

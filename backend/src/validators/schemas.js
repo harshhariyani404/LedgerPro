@@ -86,7 +86,11 @@ const clientSchema = z.object({
   partnerSharePercentage: z.coerce.number().min(0).max(100).optional().default(0),
   partners: z.array(clientPartnerEntrySchema).optional().default([]),
   notes: z.string().trim().max(1000).optional().default(''),
-  status: z.enum(['active', 'archived']).optional().default('active'),
+  status: z.enum(['active', 'inactive', 'archived']).optional().default('active'),
+});
+
+const clientStatusSchema = z.object({
+  status: z.enum(['active', 'inactive', 'archived']),
 });
 
 const recordPartnerSplitInputSchema = z.object({
@@ -219,6 +223,17 @@ const settingsUpdateSchema = z.object({
     .optional(),
 });
 
+const bonusSchema = z.object({
+  bonusDate: z.union([z.string().min(1), z.date()]),
+  partnerId: z.string().trim().min(1, 'Partner is required'),
+  clientId: z.string().trim().optional().nullable(),
+  username: z.string().trim().max(80).optional().default(''),
+  site: z.string().trim().max(100).optional().default(''),
+  bonusType: z.string().trim().max(100).optional().default(''),
+  amount: z.coerce.number().finite('Amount must be a valid number').positive('Bonus amount must be greater than 0'),
+  notes: z.string().trim().max(500).optional().default(''),
+});
+
 module.exports = {
   setupAdminSchema,
   loginSchema,
@@ -227,6 +242,7 @@ module.exports = {
   masterDataUpdateSchema,
   partnerSchema,
   clientSchema,
+  clientStatusSchema,
   recordSchema,
   calculatePreviewSchema,
   settlementActionSchema,
@@ -234,5 +250,6 @@ module.exports = {
   partnerTransferSchema,
   uplineSettlementSchema,
   recordQuickAdjustSchema,
+  bonusSchema,
   settingsUpdateSchema,
 };

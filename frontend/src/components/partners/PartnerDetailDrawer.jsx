@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { X, ArrowLeftRight, Trash2 } from 'lucide-react';
-import { api, getApiErrorMessage } from '../../services/api';
+import { X, ArrowLeftRight, Trash2, Download } from 'lucide-react';
+import { api, downloadAuthenticatedFile, getApiErrorMessage } from '../../services/api';
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
 import {
@@ -57,6 +57,7 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
   const interPartnerBalances = data?.interPartnerBalances || [];
   const transfers = data?.transfers || [];
   const records = data?.records || [];
+  const bonuses = data?.bonuses || [];
   const totals = data?.totals || {};
 
   const openTransferForm = (coPartner) => {
@@ -70,8 +71,8 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
       toPartnerId: isPay ? coPartner.partnerId : partnerId,
       counterpartName: coPartner.partnerName,
       directionLabel: isPay
-        ? `${partner?.partnerName} Pays ${coPartner.partnerName}`
-        : `${coPartner.partnerName} Pays ${partner?.partnerName}`,
+        ? `${partner?.partnerName} Dena to ${coPartner.partnerName}`
+        : `${coPartner.partnerName} Dena to ${partner?.partnerName}`,
       amount: coPartner.netAmount || '',
       transferDate: toInputDateValue(new Date()),
       paymentFormat: 'MONEY',
@@ -116,6 +117,19 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
     }
   };
 
+  const handleExportPartnerLedger = async () => {
+    try {
+      await downloadAuthenticatedFile(
+        `/partners/${partnerId}/export`,
+        {},
+        `${partner?.partnerName || partner?.username || 'partner'}-ledger.xlsx`
+      );
+      toast.success('Partner ledger Excel exported.');
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to export partner ledger.'));
+    }
+  };
+
   return createPortal(
     <div
       onMouseDown={(e) => {
@@ -140,13 +154,25 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
               {partner?.phone ? ` • ${partner.phone}` : ''}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {partner && (
+              <button
+                type="button"
+                onClick={handleExportPartnerLedger}
+                className="px-3 py-1.5 rounded-xl bg-[#F0FFF0] dark:bg-[#173526] hover:bg-[#E2F8E2] text-[#2E8B57] dark:text-[#8FBC8F] border border-[#8FBC8F]/50 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export Excel
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
@@ -162,13 +188,13 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
                   </div>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#2E8B57] text-white">
-                  <div className="text-[11px] text-[#F0FFF0]/85">Gets From Clients</div>
+                  <div className="text-[11px] text-[#F0FFF0]/85">Lena From Clients</div>
                   <div className="text-lg font-bold mt-0.5 tabular-nums">
                     {formatCurrency(totals.toTakeFromClient || 0, settings)}
                   </div>
                 </div>
                 <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800">
-                  <div className="text-[11px] text-amber-700 dark:text-amber-300">Pays To Clients</div>
+                  <div className="text-[11px] text-amber-700 dark:text-amber-300">Dena To Clients</div>
                   <div className="text-lg font-bold mt-0.5 tabular-nums text-amber-700 dark:text-amber-300">
                     {formatCurrency(totals.toPayClient || 0, settings)}
                   </div>
@@ -181,24 +207,24 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
                   {(totals.gotFromClientsAmount > 0 || totals.paidToClientsAmount > 0) && (
                     <div className="text-[10px] text-slate-500 mt-0.5 space-y-0.5">
                       {totals.gotFromClientsAmount > 0 && (
-                        <div>Got {formatCurrency(totals.gotFromClientsAmount, settings)}</div>
+                        <div>Lena {formatCurrency(totals.gotFromClientsAmount, settings)}</div>
                       )}
                       {totals.paidToClientsAmount > 0 && (
-                        <div>Paid User {formatCurrency(totals.paidToClientsAmount, settings)}</div>
+                        <div>Dena User {formatCurrency(totals.paidToClientsAmount, settings)}</div>
                       )}
                     </div>
                   )}
                 </div>
               </div>
 
-              {/* Inter-Partner Pay / Receive */}
+              {/* Inter-Partner Lena / Dena */}
               <div>
                 <h4 className="text-sm font-bold text-[#2E8B57] dark:text-[#8FBC8F] mb-2.5">
-                  Pay / Receive With Other Partners ({interPartnerBalances.length})
+                  Lena / Dena With Other Partners ({interPartnerBalances.length})
                 </h4>
                 {interPartnerBalances.length === 0 ? (
                   <p className="text-xs text-slate-500">
-                    No settled inter-partner payables yet. They appear automatically after settling a multi-partner client record and selecting who handled the cash.
+                    No settled inter-partner lena/dena yet. They appear automatically after settling a multi-partner client record and selecting who handled the cash.
                   </p>
                 ) : (
                   <div className="border border-[#8FBC8F]/35 rounded-xl overflow-hidden">
@@ -207,8 +233,8 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
                         <tr>
                           <th className="px-3 py-2.5 text-left">Co-Partner</th>
                           <th className="px-3 py-2.5 text-right">Shared</th>
-                          <th className="px-3 py-2.5 text-right">Need to Pay Them</th>
-                          <th className="px-3 py-2.5 text-right">Need to Receive</th>
+                          <th className="px-3 py-2.5 text-right">Dena (To Them)</th>
+                          <th className="px-3 py-2.5 text-right">Lena (From Them)</th>
                           <th className="px-3 py-2.5 text-center">Net Between Partners</th>
                           <th className="px-3 py-2.5 text-right">Action</th>
                         </tr>
@@ -227,11 +253,11 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
                             <td className="px-3 py-2.5 text-center">
                               {ip.netDirection === 'PAY_TO_PARTNER' ? (
                                 <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                                  Pay {ip.partnerName} {formatCurrency(ip.netAmount, settings)}
+                                  Dena {ip.partnerName} {formatCurrency(ip.netAmount, settings)}
                                 </span>
                               ) : ip.netDirection === 'RECEIVE_FROM_PARTNER' ? (
                                 <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F0FFF0] text-[#2E8B57] border border-[#8FBC8F]">
-                                  Receive {formatCurrency(ip.netAmount, settings)}
+                                  Lena {formatCurrency(ip.netAmount, settings)}
                                 </span>
                               ) : (
                                 <span className="text-slate-400">Balanced</span>
@@ -337,7 +363,7 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
                         <div key={t._id} className="px-3 py-2 flex items-center justify-between text-xs gap-2">
                           <div>
                             <span className="font-semibold">{t.fromPartnerName}</span>{' '}
-                            <span className="text-slate-400">paid</span>{' '}
+                            <span className="text-slate-400">dena to</span>{' '}
                             <span className="font-semibold">{t.toPartnerName}</span>{' '}
                             <span className="font-bold text-[#2E8B57]">
                               {formatCurrency(t.amount, settings)}
@@ -382,8 +408,8 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
                           <th className="px-3 py-2.5 text-left">Client</th>
                           <th className="px-3 py-2.5 text-right">Share %</th>
                           <th className="px-3 py-2.5 text-right">Settled Record</th>
-                          <th className="px-3 py-2.5 text-right">Gets From Client</th>
-                          <th className="px-3 py-2.5 text-right">Pays To Client</th>
+                          <th className="px-3 py-2.5 text-right">Lena From Client</th>
+                          <th className="px-3 py-2.5 text-right">Dena To Client</th>
                           <th className="px-3 py-2.5 text-center">Net Left</th>
                         </tr>
                       </thead>
@@ -400,12 +426,12 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
                             <td className="px-3 py-2.5 text-right tabular-nums text-[11px]">
                               {cb.gotAmount > 0 && (
                                 <div className="font-semibold text-[#2E8B57]">
-                                  Got {formatCurrency(cb.gotAmount, settings)}
+                                  Lena {formatCurrency(cb.gotAmount, settings)}
                                 </div>
                               )}
                               {cb.paidAmount > 0 && (
                                 <div className="font-semibold text-amber-600">
-                                  Paid {formatCurrency(cb.paidAmount, settings)}
+                                  Dena {formatCurrency(cb.paidAmount, settings)}
                                 </div>
                               )}
                               {!(cb.gotAmount > 0) && !(cb.paidAmount > 0) && (
@@ -421,11 +447,11 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
                             <td className="px-3 py-2.5 text-center">
                               {cb.netDirection === 'TAKE_FROM_CLIENT' ? (
                                 <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F0FFF0] text-[#2E8B57] border border-[#8FBC8F]">
-                                  Gets {formatCurrency(cb.netAmount, settings)}
+                                  Lena {formatCurrency(cb.netAmount, settings)}
                                 </span>
                               ) : cb.netDirection === 'PAY_TO_CLIENT' ? (
                                 <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                                  Pays {formatCurrency(cb.netAmount, settings)}
+                                  Dena {formatCurrency(cb.netAmount, settings)}
                                 </span>
                               ) : (
                                 <span className="text-slate-400">Settled</span>
@@ -452,7 +478,7 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
                           <th className="px-3 py-2.5 text-left">Date</th>
                           <th className="px-3 py-2.5 text-left">Client</th>
                           <th className="px-3 py-2.5 text-right">Share %</th>
-                          <th className="px-3 py-2.5 text-center">Partner Pay / Get</th>
+                          <th className="px-3 py-2.5 text-center">Partner Lena / Dena</th>
                           <th className="px-3 py-2.5 text-center">Status</th>
                         </tr>
                       </thead>
@@ -470,15 +496,15 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
                               <div className="flex flex-col items-center gap-0.5">
                                 {r.thisPartnerPayTake?.direction === 'TAKE_FROM_CLIENT' ? (
                                   <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F0FFF0] text-[#2E8B57] border border-[#8FBC8F]">
-                                    Gets {formatCurrency(r.thisPartnerPayTake.amount, settings)}
+                                    Lena {formatCurrency(r.thisPartnerPayTake.amount, settings)}
                                   </span>
                                 ) : r.thisPartnerPayTake?.direction === 'PAY_TO_CLIENT' ? (
                                   <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                                    Pays {formatCurrency(r.thisPartnerPayTake.amount, settings)}
+                                    Dena {formatCurrency(r.thisPartnerPayTake.amount, settings)}
                                   </span>
                                 ) : r.thisPartnerSettledAmount > 0 ? (
                                   <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                    {r.thisPartnerDirection === 'PAY_TO_CLIENT' ? 'Paid User' : 'Partner Got'}{' '}
+                                    {r.thisPartnerDirection === 'PAY_TO_CLIENT' ? 'Dena User' : 'Partner Lena'}{' '}
                                     {formatCurrency(r.thisPartnerSettledAmount, settings)}
                                   </span>
                                 ) : (
@@ -489,7 +515,7 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
                                 {r.thisPartnerPayTake?.direction !== 'SETTLED' &&
                                   r.thisPartnerSettledAmount > 0 && (
                                     <span className="text-[10px] text-slate-500">
-                                      {r.thisPartnerDirection === 'PAY_TO_CLIENT' ? 'Paid' : 'Got'}{' '}
+                                      {r.thisPartnerDirection === 'PAY_TO_CLIENT' ? 'Dena' : 'Lena'}{' '}
                                       {formatCurrency(r.thisPartnerSettledAmount, settings)}
                                     </span>
                                   )}
@@ -505,6 +531,45 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
                   </div>
                 )}
               </div>
+
+              {bonuses.length > 0 && (
+                <div>
+                  <h4 className="text-sm font-bold text-[#2E8B57] dark:text-[#8FBC8F] mb-2.5">
+                    Bonus Given To Clients ({bonuses.length}) <span className="text-[11px] font-normal text-slate-400">• Info Only</span>
+                  </h4>
+                  <div className="border border-[#8FBC8F]/35 rounded-xl overflow-hidden">
+                    <table className="w-full text-xs">
+                      <thead className="bg-[#F0FFF0] dark:bg-[#142D20] text-[#2E8B57] dark:text-[#8FBC8F] uppercase border-b border-[#8FBC8F]/35">
+                        <tr>
+                          <th className="px-3 py-2.5 text-left">Date</th>
+                          <th className="px-3 py-2.5 text-left">Client</th>
+                          <th className="px-3 py-2.5 text-left">Bonus Label</th>
+                          <th className="px-3 py-2.5 text-right">Amount</th>
+                          <th className="px-3 py-2.5 text-left">Notes</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#8FBC8F]/20 dark:divide-[#1E3A2B]">
+                        {bonuses.map((b) => (
+                          <tr key={b._id}>
+                            <td className="px-3 py-2.5 text-slate-500">{formatDate(b.bonusDate, settings?.dateFormat)}</td>
+                            <td className="px-3 py-2.5 font-semibold">
+                              {b.clientNameSnapshot || b.usernameSnapshot}{' '}
+                              {b.usernameSnapshot && b.clientNameSnapshot !== b.usernameSnapshot && (
+                                <span className="font-mono text-slate-400">({b.usernameSnapshot})</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5">{b.bonusType || 'Bonus'}</td>
+                            <td className="px-3 py-2.5 text-right font-bold tabular-nums text-[#2E8B57]">
+                              {formatCurrency(b.amount, settings)}
+                            </td>
+                            <td className="px-3 py-2.5 text-slate-500">{b.notes || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>

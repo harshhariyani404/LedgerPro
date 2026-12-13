@@ -12,6 +12,7 @@ import SetupAdminPage from './pages/SetupAdminPage';
 import RecordsPage from './pages/RecordsPage';
 import ClientsAndPartnersPage from './pages/ClientsAndPartnersPage';
 import SettlementsPage from './pages/SettlementsPage';
+import BonusPage from './pages/BonusPage';
 import ReportsPage from './pages/ReportsPage';
 import SettingsHubPage from './pages/SettingsHubPage';
 
@@ -91,6 +92,7 @@ function MainRouter() {
         <ClientsAndPartnersPage initialTab={clientsTab} onTabChange={setClientsTab} />
       )}
       {activePage === 'settlements' && <SettlementsPage />}
+      {activePage === 'bonuses' && <BonusPage />}
       {activePage === 'reports' && <ReportsPage />}
       {activePage === 'settings' && (
         <SettingsHubPage initialTab={settingsTab} onTabChange={setSettingsTab} />

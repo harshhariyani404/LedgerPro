@@ -37,8 +37,8 @@ const ALL_COLUMNS = [
   { key: 'availablePoints', label: 'Current Pts', defaultOn: true },
   { key: 'finalPoints', label: 'Client (P/L)', defaultOn: true },
   { key: 'ourShareAmount', label: 'Our Share', defaultOn: false },
-  { key: 'partnerShareAmount', label: 'Partners (Pay / Get)', defaultOn: true },
-  { key: 'payTake', label: 'Pay / Take', defaultOn: true },
+  { key: 'partnerShareAmount', label: 'Partners (Lena / Dena)', defaultOn: true },
+  { key: 'payTake', label: 'Lena / Dena', defaultOn: true },
   { key: 'remark', label: 'Status', defaultOn: true },
   { key: 'accountType', label: 'Account Type', defaultOn: false },
   { key: 'startDate', label: 'Last Date', defaultOn: false },
@@ -111,7 +111,7 @@ export default function RecordsPage({ initialSearch = '' }) {
 
   useEffect(() => {
     api
-      .get('/clients/options')
+      .get('/clients/options', { params: { includeInactive: 'true' } })
       .then((res) => setClientOptions(res.data?.data || []))
       .catch(() => {});
   }, []);
@@ -392,7 +392,7 @@ export default function RecordsPage({ initialSearch = '' }) {
               <option value="">All Clients</option>
               {clientOptions.map((c) => (
                 <option key={c._id} value={c._id}>
-                  {c.clientName}
+                  {c.clientName}{c.status === 'inactive' ? ' (Inactive)' : ''}
                 </option>
               ))}
             </select>
@@ -482,13 +482,13 @@ export default function RecordsPage({ initialSearch = '' }) {
           </div>
         </div>
         <div className="bg-white dark:bg-[#0F2419] rounded-2xl border border-[#8FBC8F]/35 px-4 py-3">
-          <div className="text-[11px] text-slate-400">Need to Pay Users</div>
+          <div className="text-[11px] text-slate-400">Users Dena</div>
           <div className="text-base font-bold tabular-nums mt-0.5 text-amber-600">
             {formatCurrency(summary.totalToPayClient || 0, settings)}
           </div>
         </div>
         <div className="bg-[#2E8B57] text-white rounded-2xl px-4 py-3 shadow-sm">
-          <div className="text-[11px] text-[#F0FFF0]/85">Need to Take From Users</div>
+          <div className="text-[11px] text-[#F0FFF0]/85">Users Lena</div>
           <div className="text-base font-bold tabular-nums mt-0.5">
             {formatCurrency(summary.totalToTakeFromClient || 0, settings)}
           </div>
@@ -571,7 +571,19 @@ export default function RecordsPage({ initialSearch = '' }) {
                     )}
                     {isColVisible('username') && (
                       <td className="px-3.5 py-3 whitespace-nowrap">
-                        <div className="font-semibold text-slate-900 dark:text-white">{r.username}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-semibold text-slate-900 dark:text-white">{r.username}</span>
+                          {r.client?.status === 'inactive' && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800">
+                              Inactive
+                            </span>
+                          )}
+                          {r.client?.status === 'archived' && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-300 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
+                              Archived
+                            </span>
+                          )}
+                        </div>
                         {r.client?.clientName && r.client.clientName !== r.username && (
                           <div className="text-[10px] text-slate-400">{r.client.clientName}</div>
                         )}
@@ -652,11 +664,11 @@ export default function RecordsPage({ initialSearch = '' }) {
                                   </span>{' '}
                                   {dir === 'PAY_TO_CLIENT' ? (
                                     <span className="font-semibold text-amber-600">
-                                      Pays {formatCurrency(amt, settings)}
+                                      Dena {formatCurrency(amt, settings)}
                                     </span>
                                   ) : dir === 'TAKE_FROM_CLIENT' ? (
                                     <span className="font-semibold text-[#2E8B57] dark:text-[#8FBC8F]">
-                                      Gets {formatCurrency(amt, settings)}
+                                      Lena {formatCurrency(amt, settings)}
                                     </span>
                                   ) : (
                                     <span className="text-slate-400">0</span>
@@ -684,11 +696,11 @@ export default function RecordsPage({ initialSearch = '' }) {
                         <div className="flex flex-col items-center gap-0.5">
                           {r.payTake?.direction === 'PAY_TO_CLIENT' ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                              Pay {formatCurrency(r.payTake.amount, settings)}
+                              Dena {formatCurrency(r.payTake.amount, settings)}
                             </span>
                           ) : r.payTake?.direction === 'TAKE_FROM_CLIENT' ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F0FFF0] text-[#2E8B57] border border-[#8FBC8F]">
-                              Take {formatCurrency(r.payTake.amount, settings)}
+                              Lena {formatCurrency(r.payTake.amount, settings)}
                             </span>
                           ) : r.payoutSummary?.direction ? (
                             <PayoutSummaryDisplay payoutSummary={r.payoutSummary} settings={settings} compact />
@@ -698,10 +710,10 @@ export default function RecordsPage({ initialSearch = '' }) {
                           {r.payTake?.direction !== 'SETTLED' && r.payoutSummary?.direction && (
                             <div className="text-[10px] text-slate-500">
                               {r.payoutSummary.direction === 'PAY_TO_CLIENT'
-                                ? `User Got ${formatCurrency(r.payoutSummary.userGetsAmount, settings)}`
+                                ? `User Lena ${formatCurrency(r.payoutSummary.userGetsAmount, settings)}`
                                 : r.payoutSummary.partnersTotalGetsAmount > 0
-                                ? `Partners Got ${formatCurrency(r.payoutSummary.partnersTotalGetsAmount, settings)}`
-                                : `Co. Got ${formatCurrency(r.payoutSummary.companyGetsAmount, settings)}`}
+                                ? `Partners Lena ${formatCurrency(r.payoutSummary.partnersTotalGetsAmount, settings)}`
+                                : `Co. Lena ${formatCurrency(r.payoutSummary.companyGetsAmount, settings)}`}
                             </div>
                           )}
                         </div>

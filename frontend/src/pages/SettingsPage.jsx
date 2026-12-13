@@ -384,7 +384,7 @@ export default function SettingsPage({ initialTab = 'general', hideTabs = false 
                 onChange={(e) => setForm({ ...form, defaultShareLabel: e.target.value })}
                 className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
               >
-                {(form.availableShareLabels || ['OUR SHARE', 'FINAL LEN / DEN', 'NET SHARE']).map((lbl) => (
+                {(form.availableShareLabels || ['OUR SHARE', 'FINAL LENA / DENA', 'NET SHARE']).map((lbl) => (
                   <option key={lbl} value={lbl}>
                     {lbl}
                   </option>
@@ -499,7 +499,7 @@ export default function SettingsPage({ initialTab = 'general', hideTabs = false 
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold mb-1">Pay / Take (Len / Den) Convention</label>
+              <label className="block text-xs font-semibold mb-1">Lena / Dena Convention</label>
               <select
                 value={form.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT'}
                 onChange={(e) =>
@@ -513,8 +513,8 @@ export default function SettingsPage({ initialTab = 'general', hideTabs = false 
                 }
                 className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
               >
-                <option value="POSITIVE_PAY_TO_CLIENT">Positive = Pay to Client / Negative = Take from Client</option>
-                <option value="POSITIVE_TAKE_FROM_CLIENT">Positive = Take from Client / Negative = Pay to Client</option>
+                <option value="POSITIVE_PAY_TO_CLIENT">Positive = Dena to Client / Negative = Lena from Client</option>
+                <option value="POSITIVE_TAKE_FROM_CLIENT">Positive = Lena from Client / Negative = Dena to Client</option>
               </select>
             </div>
           </div>

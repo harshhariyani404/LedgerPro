@@ -8,8 +8,9 @@ import {
   Trash2,
   Eye,
   Handshake,
+  Download,
 } from 'lucide-react';
-import { api, getApiErrorMessage } from '../services/api';
+import { api, downloadAuthenticatedFile, getApiErrorMessage } from '../services/api';
 import { useSettings } from '../context/SettingsContext';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency } from '../utils/formatters';
@@ -76,6 +77,32 @@ export default function PartnersPage() {
     }
   };
 
+  const handleExportAllPartners = async () => {
+    try {
+      await downloadAuthenticatedFile(
+        '/partners/export',
+        { search: search.trim(), status: statusFilter },
+        'partners-ledger-report.xlsx'
+      );
+      toast.success('Partners ledger report exported.');
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to export partners report.'));
+    }
+  };
+
+  const handleExportPartnerLedger = async (partner) => {
+    try {
+      await downloadAuthenticatedFile(
+        `/partners/${partner._id}/export`,
+        {},
+        `${partner.partnerName || partner.username || 'partner'}-ledger.xlsx`
+      );
+      toast.success(`Exported ledger for "${partner.partnerName}".`);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to export partner ledger.'));
+    }
+  };
+
   const totalGetsFromClients = partners.reduce(
     (sum, p) => sum + Number(p.stats?.toTakeFromClient || 0),
     0
@@ -94,13 +121,13 @@ export default function PartnersPage() {
           <div className="text-2xl font-bold mt-1.5 tabular-nums">{partners.length}</div>
         </div>
         <div className="bg-[#2E8B57] text-white rounded-2xl p-5 shadow-sm">
-          <div className="text-xs font-medium text-[#F0FFF0]/85">Partners Get From Clients</div>
+          <div className="text-xs font-medium text-[#F0FFF0]/85">Partners Lena (Clients)</div>
           <div className="text-2xl font-bold mt-1.5 tabular-nums">
             {formatCurrency(totalGetsFromClients, settings)}
           </div>
         </div>
         <div className="bg-white dark:bg-[#0F2419] rounded-2xl border border-[#8FBC8F]/35 p-5">
-          <div className="text-xs font-medium text-slate-500">Partners Pay To Clients</div>
+          <div className="text-xs font-medium text-slate-500">Partners Dena (Clients)</div>
           <div className="text-2xl font-bold text-amber-600 mt-1.5 tabular-nums">
             {formatCurrency(totalPaysToClients, settings)}
           </div>
@@ -131,17 +158,27 @@ export default function PartnersPage() {
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setEditingPartner(null);
-            setFormOpen(true);
-          }}
-          className="px-4 py-2 rounded-xl bg-[#3CB371] hover:bg-[#2E8B57] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
-        >
-          <Plus className="w-4 h-4" />
-          Add Partner
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportAllPartners}
+            className="px-3.5 py-2 rounded-xl border border-[#8FBC8F] bg-[#F0FFF0] hover:bg-[#E2F8E2] text-[#2E8B57] dark:bg-[#173526] dark:text-[#8FBC8F] text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Download className="w-4 h-4" />
+            Export Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingPartner(null);
+              setFormOpen(true);
+            }}
+            className="px-4 py-2 rounded-xl bg-[#3CB371] hover:bg-[#2E8B57] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+          >
+            <Plus className="w-4 h-4" />
+            Add Partner
+          </button>
+        </div>
       </div>
 
       {/* Table */}
@@ -173,8 +210,8 @@ export default function PartnersPage() {
                 <tr>
                   <th className="px-4 py-3.5 text-left font-semibold">Partner</th>
                   <th className="px-4 py-3.5 text-right font-semibold">Clients / Records</th>
-                  <th className="px-4 py-3.5 text-right font-semibold">Gets From Clients</th>
-                  <th className="px-4 py-3.5 text-right font-semibold">Pays To Clients</th>
+                  <th className="px-4 py-3.5 text-right font-semibold">Lena (Clients)</th>
+                  <th className="px-4 py-3.5 text-right font-semibold">Dena (Clients)</th>
                   <th className="px-4 py-3.5 text-center font-semibold">Client Net</th>
                   <th className="px-4 py-3.5 text-center font-semibold">With Other Partners</th>
                   <th className="px-4 py-3.5 text-center font-semibold">Status</th>
@@ -202,11 +239,11 @@ export default function PartnersPage() {
                     <td className="px-4 py-3.5 text-center">
                       {p.stats?.netDirection === 'TAKE_FROM_CLIENT' ? (
                         <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F0FFF0] text-[#2E8B57] border border-[#8FBC8F]">
-                          Gets {formatCurrency(p.stats.netAmount, settings)}
+                          Lena {formatCurrency(p.stats.netAmount, settings)}
                         </span>
                       ) : p.stats?.netDirection === 'PAY_TO_CLIENT' ? (
                         <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                          Pays {formatCurrency(p.stats.netAmount, settings)}
+                          Dena {formatCurrency(p.stats.netAmount, settings)}
                         </span>
                       ) : (
                         <span className="text-slate-400">Settled</span>
@@ -218,29 +255,29 @@ export default function PartnersPage() {
                         <div className="flex flex-wrap justify-center gap-1">
                           {p.stats.interPartnerBalances.map((ip) =>
                             ip.netDirection === 'PAY_TO_PARTNER' ? (
-                              <span
+                                <span
                                 key={ip.partnerId}
                                 className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200"
                               >
-                                Pay {ip.partnerName} {formatCurrency(ip.netAmount, settings)}
+                                Dena {ip.partnerName} {formatCurrency(ip.netAmount, settings)}
                               </span>
                             ) : (
                               <span
                                 key={ip.partnerId}
                                 className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F0FFF0] text-[#2E8B57] border border-[#8FBC8F]"
                               >
-                                Get {formatCurrency(ip.netAmount, settings)} from {ip.partnerName}
+                                Lena {formatCurrency(ip.netAmount, settings)} from {ip.partnerName}
                               </span>
                             )
                           )}
                         </div>
                       ) : p.stats?.interPartnerNetDirection === 'PAY_TO_PARTNER' ? (
                         <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                          Pays {formatCurrency(p.stats.interPartnerNetAmount, settings)}
+                          Dena {formatCurrency(p.stats.interPartnerNetAmount, settings)}
                         </span>
                       ) : p.stats?.interPartnerNetDirection === 'RECEIVE_FROM_PARTNER' ? (
                         <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F0FFF0] text-[#2E8B57] border border-[#8FBC8F]">
-                          Receives {formatCurrency(p.stats.interPartnerNetAmount, settings)}
+                          Lena {formatCurrency(p.stats.interPartnerNetAmount, settings)}
                         </span>
                       ) : (
                         <span className="text-slate-400">—</span>
@@ -258,6 +295,14 @@ export default function PartnersPage() {
                           className="p-1.5 rounded-lg text-slate-500 hover:text-[#2E8B57] hover:bg-[#F0FFF0]"
                         >
                           <Eye className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleExportPartnerLedger(p)}
+                          title="Export Partner Ledger (Excel)"
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-[#2E8B57] hover:bg-[#F0FFF0]"
+                        >
+                          <Download className="w-4 h-4" />
                         </button>
                         <button
                           type="button"

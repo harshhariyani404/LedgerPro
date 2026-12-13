@@ -13,7 +13,7 @@ const FALLBACK_SETTINGS = {
   dateFormat: 'DD/MM/YYYY',
   defaultSharePercentage: 100,
   defaultShareLabel: 'OUR SHARE',
-  availableShareLabels: ['OUR SHARE', 'FINAL LEN / DEN', 'NET SHARE'],
+  availableShareLabels: ['OUR SHARE', 'FINAL LENA / DENA', 'NET SHARE'],
   calculationConfig: {
     finalPointsFormula: 'AVAILABLE_MINUS_CREDIT',
     roundingMode: 'HALF_UP',

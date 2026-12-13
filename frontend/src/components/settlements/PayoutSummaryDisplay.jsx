@@ -1,7 +1,7 @@
 import React from 'react';
 import { formatCurrency } from '../../utils/formatters';
 
-/** Renders who received/paid a settled amount (User Got vs Partners/Company Got). */
+/** Renders who had Lena/Dena on a settled amount (User Lena vs Partners/Company Lena). */
 export default function PayoutSummaryDisplay({ payoutSummary, settings, compact = false }) {
   if (!payoutSummary || !payoutSummary.direction || Number(payoutSummary.settledAmount || 0) <= 0) {
     return null;
@@ -21,7 +21,7 @@ export default function PayoutSummaryDisplay({ payoutSummary, settings, compact 
     return (
       <div className="space-y-1">
         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
-          User Got {formatCurrency(userGetsAmount, settings)}
+          User Lena {formatCurrency(userGetsAmount, settings)}
         </span>
         {!compact && partnerPayouts.length > 0 && (
           <div className="flex flex-wrap gap-1 text-[10px] text-slate-500">
@@ -30,12 +30,12 @@ export default function PayoutSummaryDisplay({ payoutSummary, settings, compact 
                 key={`${pp.partnerId || pp.partnerName}-${idx}`}
                 className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800"
               >
-                {pp.partnerName} paid {formatCurrency(pp.amount, settings)}
+                {pp.partnerName} Dena {formatCurrency(pp.amount, settings)}
               </span>
             ))}
             {companyPaysAmount > 0 && (
               <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
-                Company paid {formatCurrency(companyPaysAmount, settings)}
+                Company Dena {formatCurrency(companyPaysAmount, settings)}
               </span>
             )}
           </div>
@@ -47,7 +47,7 @@ export default function PayoutSummaryDisplay({ payoutSummary, settings, compact 
                 key={`${tr.fromPartnerId}-${tr.toPartnerId}-${idx}`}
                 className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800"
               >
-                {tr.fromPartnerName} → pays {tr.toPartnerName} {formatCurrency(tr.amount, settings)}
+                {tr.fromPartnerName} → Dena {tr.toPartnerName} {formatCurrency(tr.amount, settings)}
               </span>
             ))}
           </div>
@@ -59,8 +59,8 @@ export default function PayoutSummaryDisplay({ payoutSummary, settings, compact 
   const totalReceived = Number((partnersTotalGetsAmount + companyGetsAmount).toFixed(2));
   const headingLabel =
     partnerPayouts.length > 0
-      ? `Partners Got ${formatCurrency(partnersTotalGetsAmount > 0 ? partnersTotalGetsAmount : totalReceived, settings)}`
-      : `Company Got ${formatCurrency(companyGetsAmount, settings)}`;
+      ? `Partners Lena ${formatCurrency(partnersTotalGetsAmount > 0 ? partnersTotalGetsAmount : totalReceived, settings)}`
+      : `Company Lena ${formatCurrency(companyGetsAmount, settings)}`;
 
   return (
     <div className="space-y-1">

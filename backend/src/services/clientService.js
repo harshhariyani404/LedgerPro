@@ -3,6 +3,8 @@ const Client = require('../models/Client');
 const Partner = require('../models/Partner');
 const Record = require('../models/Record');
 const Settlement = require('../models/Settlement');
+const Bonus = require('../models/Bonus');
+const ActivityLog = require('../models/ActivityLog');
 const { AppError } = require('../middleware/errorHandler');
 const { logActivity } = require('./activityLogService');
 const { getOrCreateSettings } = require('./settingsService');
@@ -170,6 +172,7 @@ async function resolveClientPartners({ partnerId, partnerSharePercentage, partne
     totalPct += item.sharePercentage;
     resolved.push({
       partner: doc._id,
+      partnerName: doc.partnerName,
       sharePercentage: item.sharePercentage,
     });
   }
@@ -184,8 +187,57 @@ async function resolveClientPartners({ partnerId, partnerSharePercentage, partne
   return {
     partner: resolved[0].partner,
     partnerSharePercentage: resolved[0].sharePercentage,
-    partners: resolved,
+    partners: resolved.map(({ partner, sharePercentage }) => ({ partner, sharePercentage })),
+    partnerSnapshots: resolved.map(({ partner, partnerName, sharePercentage }) => ({
+      partnerId: partner,
+      partnerName,
+      sharePercentage,
+    })),
   };
+}
+
+async function resolvePartnerSnapshotsFromDoc(clientDoc) {
+  const raw =
+    Array.isArray(clientDoc?.partners) && clientDoc.partners.length > 0
+      ? clientDoc.partners.map((p) => ({
+          partnerId: p.partner?._id || p.partner,
+          sharePercentage: Number(p.sharePercentage || 0),
+        }))
+      : clientDoc?.partner
+      ? [
+          {
+            partnerId: clientDoc.partner?._id || clientDoc.partner,
+            sharePercentage: Number(clientDoc.partnerSharePercentage || 0),
+          },
+        ]
+      : [];
+
+  const ids = raw.map((r) => r.partnerId).filter(Boolean);
+  if (ids.length === 0) return [];
+  const docs = await Partner.find({ _id: { $in: ids } }).select('partnerName').lean();
+  const nameMap = new Map(docs.map((d) => [String(d._id), d.partnerName]));
+  return raw.map((r) => ({
+    partnerId: r.partnerId,
+    partnerName: nameMap.get(String(r.partnerId)) || 'Partner',
+    sharePercentage: r.sharePercentage,
+  }));
+}
+
+function formatPartnerSnapshotText(list) {
+  if (!Array.isArray(list) || list.length === 0) return 'None';
+  return list.map((p) => `${p.partnerName || 'Partner'} (${p.sharePercentage}%)`).join(', ');
+}
+
+function arePartnerSnapshotsEqual(a = [], b = []) {
+  if (a.length !== b.length) return false;
+  const sortFn = (x, y) => String(x.partnerId || '').localeCompare(String(y.partnerId || ''));
+  const sa = [...a].sort(sortFn);
+  const sb = [...b].sort(sortFn);
+  return sa.every(
+    (item, idx) =>
+      String(item.partnerId || '') === String(sb[idx].partnerId || '') &&
+      Math.abs(Number(item.sharePercentage || 0) - Number(sb[idx].sharePercentage || 0)) < 0.01
+  );
 }
 
 function normalizeClientPartnersOutput(clientDoc) {
@@ -210,9 +262,11 @@ function normalizeClientPartnersOutput(clientDoc) {
   return [];
 }
 
-async function listClients({ search = '', status = 'active', page = 1, limit = 50 } = {}) {
+async function listClients({ search = '', status = 'non_archived', page = 1, limit = 50 } = {}) {
   const query = { isDeleted: false };
-  if (status && status !== 'all') {
+  if (status === 'non_archived') {
+    query.status = { $in: ['active', 'inactive'] };
+  } else if (status && status !== 'all') {
     query.status = status;
   }
   if (search) {
@@ -224,7 +278,7 @@ async function listClients({ search = '', status = 'active', page = 1, limit = 5
   const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
   const skip = (safePage - 1) * safeLimit;
 
-  const [settings, clients, total] = await Promise.all([
+  const [settings, clients, total, statusAgg] = await Promise.all([
     getOrCreateSettings(),
     Client.find(query)
       .populate('partner', 'partnerName username')
@@ -234,7 +288,18 @@ async function listClients({ search = '', status = 'active', page = 1, limit = 5
       .limit(safeLimit)
       .lean(),
     Client.countDocuments(query),
+    Client.aggregate([
+      { $match: { isDeleted: false } },
+      { $group: { _id: '$status', count: { $sum: 1 } } },
+    ]),
   ]);
+
+  const counts = { active: 0, inactive: 0, archived: 0 };
+  for (const row of statusAgg) {
+    if (row._id && Object.prototype.hasOwnProperty.call(counts, row._id)) {
+      counts[row._id] = row.count;
+    }
+  }
 
   const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
   const clientIds = clients.map((c) => c._id);
@@ -312,6 +377,7 @@ async function listClients({ search = '', status = 'active', page = 1, limit = 5
 
   return {
     items,
+    counts,
     pagination: {
       page: safePage,
       limit: safeLimit,
@@ -321,13 +387,14 @@ async function listClients({ search = '', status = 'active', page = 1, limit = 5
   };
 }
 
-async function listAllActiveClientsForSelect() {
-  const clients = await Client.find({ isDeleted: false, status: 'active' })
+async function listAllActiveClientsForSelect({ includeInactive = false } = {}) {
+  const statusFilter = includeInactive ? { $in: ['active', 'inactive'] } : 'active';
+  const clients = await Client.find({ isDeleted: false, status: statusFilter })
     .populate('partner', 'partnerName username')
     .populate('partners.partner', 'partnerName username')
-    .sort({ clientName: 1 })
+    .sort({ status: 1, clientName: 1 })
     .select(
-      'clientName username defaultType defaultAccountType defaultSite defaultSharePercentage defaultRemark partner partnerSharePercentage partners'
+      'clientName username status defaultType defaultAccountType defaultSite defaultSharePercentage defaultRemark partner partnerSharePercentage partners'
     )
     .lean();
 
@@ -354,7 +421,7 @@ async function getClientById(id) {
 
   const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
 
-  const [totalsAgg, records, settlements] = await Promise.all([
+  const [totalsAgg, records, settlements, activityLogs, bonuses] = await Promise.all([
     Record.aggregate([
       { $match: { isDeleted: false, client: new mongoose.Types.ObjectId(id) } },
       {
@@ -404,6 +471,14 @@ async function getClientById(id) {
         'startDate site ourShareAmount partnerSplits partner partnerNameSnapshot partnerSharePercentage partnerShareAmount'
       )
       .sort({ settlementDate: -1, createdAt: -1 })
+      .limit(100)
+      .lean(),
+    ActivityLog.find({ entityType: 'Client', entityId: String(id) })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean(),
+    Bonus.find({ isDeleted: false, client: id })
+      .sort({ bonusDate: -1, createdAt: -1 })
       .limit(100)
       .lean(),
   ]);
@@ -567,6 +642,78 @@ async function getClientById(id) {
     pendingShareAmount: 0,
   };
 
+  const structuredHistory = Array.isArray(client.partnerHistory)
+    ? [...client.partnerHistory]
+        .filter((h) => h.action === 'PARTNERS_UPDATED' || (h.action === 'CREATED' && Array.isArray(h.newPartners) && h.newPartners.length > 0))
+        .sort((a, b) => new Date(b.changedAt) - new Date(a.changedAt))
+    : [];
+
+  // Include older ActivityLog entries if they predate partnerHistory and actually changed partners
+  const extraLegacyLogs = [];
+  if (activityLogs.length > 0) {
+    const partnerIdsForLogs = new Set();
+    for (const log of activityLogs) {
+      for (const entry of [...(log.previousValues?.partners || []), ...(log.newValues?.partners || [])]) {
+        if (entry?.partner) partnerIdsForLogs.add(String(entry.partner));
+      }
+      if (log.previousValues?.partner) partnerIdsForLogs.add(String(log.previousValues.partner));
+      if (log.newValues?.partner) partnerIdsForLogs.add(String(log.newValues.partner));
+    }
+    const logPartnerDocs = partnerIdsForLogs.size
+      ? await Partner.find({ _id: { $in: Array.from(partnerIdsForLogs) } }).select('partnerName').lean()
+      : [];
+    const logPartnerNameMap = new Map(logPartnerDocs.map((d) => [String(d._id), d.partnerName]));
+
+    const mapRawPartnersFromLog = (vals) => {
+      if (!vals) return [];
+      if (Array.isArray(vals.partners) && vals.partners.length > 0) {
+        return vals.partners.map((p) => ({
+          partnerId: p.partner,
+          partnerName: logPartnerNameMap.get(String(p.partner)) || 'Partner',
+          sharePercentage: Number(p.sharePercentage || 0),
+        }));
+      }
+      if (vals.partner) {
+        return [
+          {
+            partnerId: vals.partner,
+            partnerName: logPartnerNameMap.get(String(vals.partner)) || 'Partner',
+            sharePercentage: Number(vals.partnerSharePercentage || 0),
+          },
+        ];
+      }
+      return [];
+    };
+
+    for (const log of activityLogs) {
+      const logTime = new Date(log.createdAt).getTime();
+      const alreadyTracked = structuredHistory.some(
+        (h) => Math.abs(new Date(h.changedAt).getTime() - logTime) < 5000
+      );
+      if (alreadyTracked) continue;
+      if (log.action !== 'CLIENT_CREATED' && log.action !== 'CLIENT_UPDATED') continue;
+      const prevP = mapRawPartnersFromLog(log.previousValues);
+      const newP = mapRawPartnersFromLog(log.newValues);
+      if (log.action === 'CLIENT_CREATED' && newP.length === 0) continue;
+      if (log.action === 'CLIENT_UPDATED' && arePartnerSnapshotsEqual(prevP, newP)) continue;
+      extraLegacyLogs.push({
+        _id: `log-${log._id}`,
+        changedAt: log.createdAt,
+        action: log.action === 'CLIENT_CREATED' ? 'CREATED' : 'PARTNERS_UPDATED',
+        summary:
+          log.action === 'CLIENT_CREATED'
+            ? `Initial partners: ${formatPartnerSnapshotText(newP)}`
+            : `Partners updated: ${formatPartnerSnapshotText(prevP)} → ${formatPartnerSnapshotText(newP)}`,
+        previousPartners: prevP,
+        newPartners: newP,
+      });
+    }
+  }
+
+  const clientHistory = [...structuredHistory, ...extraLegacyLogs].sort(
+    (a, b) => new Date(b.changedAt) - new Date(a.changedAt)
+  );
+
   return {
     client: {
       ...client,
@@ -583,18 +730,34 @@ async function getClientById(id) {
     partnerBreakdown: Array.from(mergedPartnerMap.values()),
     records: enrichedRecords,
     settlementHistory,
+    clientHistory,
+    bonuses,
   };
 }
 
 async function createClient(payload) {
   const { partnerId, partnerSharePercentage, partners, ...rest } = payload;
   const resolved = await resolveClientPartners({ partnerId, partnerSharePercentage, partners });
+  const now = new Date();
+  const initialPartnerSnaps = resolved.partnerSnapshots || [];
 
   const client = await Client.create({
     ...rest,
     partner: resolved.partner,
     partnerSharePercentage: resolved.partnerSharePercentage,
     partners: resolved.partners,
+    partnerHistory:
+      initialPartnerSnaps.length > 0
+        ? [
+            {
+              changedAt: now,
+              action: 'CREATED',
+              summary: `Initial partners: ${formatPartnerSnapshotText(initialPartnerSnaps)}`,
+              previousPartners: [],
+              newPartners: initialPartnerSnaps,
+            },
+          ]
+        : [],
   });
 
   await logActivity({
@@ -615,14 +778,30 @@ async function updateClient(id, payload) {
   }
 
   const previousValues = client.toObject();
+  const prevPartnerSnaps = await resolvePartnerSnapshotsFromDoc(previousValues);
   const { partnerId, partnerSharePercentage, partners, ...rest } = payload;
   const resolved = await resolveClientPartners({ partnerId, partnerSharePercentage, partners });
+  const newPartnerSnaps = resolved.partnerSnapshots || [];
+
+  const partnersChanged = !arePartnerSnapshotsEqual(prevPartnerSnaps, newPartnerSnaps);
 
   Object.assign(client, rest, {
     partner: resolved.partner,
     partnerSharePercentage: resolved.partnerSharePercentage,
     partners: resolved.partners,
   });
+
+  if (partnersChanged) {
+    client.partnerHistory = Array.isArray(client.partnerHistory) ? client.partnerHistory : [];
+    client.partnerHistory.push({
+      changedAt: new Date(),
+      action: 'PARTNERS_UPDATED',
+      summary: `Partners updated: ${formatPartnerSnapshotText(prevPartnerSnaps)} → ${formatPartnerSnapshotText(newPartnerSnaps)}`,
+      previousPartners: prevPartnerSnaps,
+      newPartners: newPartnerSnaps,
+    });
+  }
+
   await client.save();
 
   await logActivity({
@@ -632,6 +811,33 @@ async function updateClient(id, payload) {
     summary: `Updated client "${client.clientName}" (${client.username})`,
     previousValues,
     newValues: client.toObject(),
+  });
+
+  return client;
+}
+
+async function updateClientStatus(id, status) {
+  if (!mongoose.isValidObjectId(id)) {
+    throw new AppError('Invalid client ID.', 400);
+  }
+  const client = await Client.findOne({ _id: id, isDeleted: false });
+  if (!client) {
+    throw new AppError('Client not found.', 404);
+  }
+
+  const prevStatus = client.status;
+  if (prevStatus === status) return client;
+
+  client.status = status;
+  await client.save();
+
+  await logActivity({
+    action: 'CLIENT_UPDATED',
+    entityType: 'Client',
+    entityId: client._id,
+    summary: `Marked client "${client.clientName}" (${client.username}) as ${status}`,
+    previousValues: { status: prevStatus },
+    newValues: { status },
   });
 
   return client;
@@ -689,5 +895,6 @@ module.exports = {
   getClientById,
   createClient,
   updateClient,
+  updateClientStatus,
   deleteOrArchiveClient,
 };

@@ -26,7 +26,7 @@ async function listSettlementRecords(query = {}) {
   const [settings, items, total, summaryAgg] = await Promise.all([
     getOrCreateSettings(),
     Record.find(filter)
-      .populate('client', 'clientName username')
+      .populate('client', 'clientName username status')
       .sort({ startDate: -1, createdAt: -1 })
       .skip(skip)
       .limit(pageSize)
@@ -421,7 +421,7 @@ async function getSettlementHistory(query = {}) {
   const [settings, items, total] = await Promise.all([
     getOrCreateSettings(),
     Settlement.find(filter)
-      .populate('client', 'clientName username')
+      .populate('client', 'clientName username status')
       .populate(
         'record',
         'startDate site totalCredit availablePoints finalPoints ourShareAmount partnerSplits partner partnerNameSnapshot partnerSharePercentage partnerShareAmount'
@@ -658,6 +658,7 @@ async function getSettlementOverview(query = {}) {
       { $limit: 60 },
     ]),
     Record.find({ ...match, settlementStatus: { $in: ['PENDING', 'HOLD'] } })
+      .populate('client', 'clientName username status')
       .sort({ startDate: -1 })
       .limit(100)
       .lean(),
@@ -722,6 +723,11 @@ async function getSettlementOverview(query = {}) {
   const settledClientMap = new Map(
     settlementByClientAgg.map((s) => [`${s._id.client || ''}:${s._id.username}`, s.settledAmount || 0])
   );
+  const clientIdsInWise = clientWise.map((c) => c._id.client).filter(Boolean);
+  const clientDocsInWise = clientIdsInWise.length
+    ? await Client.find({ _id: { $in: clientIdsInWise }, isDeleted: false }).select('status').lean()
+    : [];
+  const clientStatusMap = new Map(clientDocsInWise.map((c) => [String(c._id), c.status]));
   const totalSettledFromHistory = settlementTotalsAgg[0]?.totalSettledAmount || 0;
   const settledHistoryCount = settlementTotalsAgg[0]?.count || 0;
   const totalSettledAll =
@@ -758,6 +764,7 @@ async function getSettlementOverview(query = {}) {
         clientId: c._id.client,
         username: c._id.username,
         clientName: c.clientName || c._id.username,
+        clientStatus: c._id.client ? clientStatusMap.get(String(c._id.client)) || 'active' : 'active',
         totalRecords: c.totalRecords,
         totalCredit: c.totalCredit || 0,
         totalShareAmount: c.totalShareAmount,

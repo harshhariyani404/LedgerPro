@@ -99,7 +99,7 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
   useEffect(() => {
     if (!open) return;
     Promise.all([
-      api.get('/clients/options'),
+      api.get('/clients/options', { params: { includeInactive: 'true' } }),
       api.get('/partners/options', { params: { includeSites: 'true' } }),
     ])
       .then(([cRes, pRes]) => {
@@ -506,7 +506,7 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
       open={open}
       onClose={onClose}
       title={activeRecord ? `Update Account — ${activeRecord.username}` : 'Create Account'}
-      subtitle="One entry per user. Partners gain when user loses, and pay when user wins."
+      subtitle="One entry per user. Partners lena when user loses, and dena when user wins."
       maxWidth="max-w-2xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -531,10 +531,15 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
               <option value="">-- Custom Username --</option>
               {clients.map((c) => (
                 <option key={c._id} value={c._id}>
-                  {c.clientName} ({c.username})
+                  {c.clientName} ({c.username}){c.status === 'inactive' ? ' — Inactive' : ''}
                 </option>
               ))}
             </select>
+            {clients.find((c) => c._id === form.clientId)?.status === 'inactive' && (
+              <p className="text-[11px] text-rose-600 dark:text-rose-400 font-medium mt-1">
+                This client is currently marked Inactive.
+              </p>
+            )}
           </div>
           {!form.clientId && (
             <div>
@@ -759,11 +764,11 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
             </span>
             {isPayUser ? (
               <span className="text-amber-700 dark:text-amber-300">
-                User Gets {formatCurrency(Math.abs(calculated.ourShareAmount), settings)} from Partners
+                User Lena {formatCurrency(Math.abs(calculated.ourShareAmount), settings)} from Partners
               </span>
             ) : isTakeUser ? (
               <span className="text-[#2E8B57] dark:text-[#8FBC8F]">
-                Partners Get {formatCurrency(Math.abs(calculated.ourShareAmount), settings)} from User
+                Partners Lena {formatCurrency(Math.abs(calculated.ourShareAmount), settings)} from User
               </span>
             ) : (
               <span className="text-slate-500">Balanced (₹0 to Settle)</span>
@@ -779,11 +784,11 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
                   <strong>{sp.partnerName}</strong> ({sp.sharePercentage}%):{' '}
                   {sp.payTake?.direction === 'PAY_TO_CLIENT' ? (
                     <span className="font-bold text-amber-600">
-                      Pays {formatCurrency(sp.payTake.amount, settings)}
+                      Dena {formatCurrency(sp.payTake.amount, settings)}
                     </span>
                   ) : (
                     <span className="font-bold text-[#2E8B57]">
-                      Gets {formatCurrency(sp.payTake?.amount ?? Math.abs(sp.shareAmount || 0), settings)}
+                      Lena {formatCurrency(sp.payTake?.amount ?? Math.abs(sp.shareAmount || 0), settings)}
                     </span>
                   )}
                 </span>

@@ -4,6 +4,7 @@ const Client = require('../models/Client');
 const Record = require('../models/Record');
 const PartnerTransfer = require('../models/PartnerTransfer');
 const Settlement = require('../models/Settlement');
+const Bonus = require('../models/Bonus');
 const MasterData = require('../models/MasterData');
 const { ensurePartnersForActiveSites } = require('./masterDataService');
 const { AppError } = require('../middleware/errorHandler');
@@ -62,7 +63,7 @@ async function listPartners({ search = '', status = 'active', page = 1, limit = 
   const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
   const partnerIds = partners.map((p) => p._id);
 
-  const [clients, records, transfers, settlements] = await Promise.all([
+  const [clients, records, transfers, settlements, bonuses] = await Promise.all([
     Client.find({
       isDeleted: false,
       $or: [{ partner: { $in: partnerIds } }, { 'partners.partner': { $in: partnerIds } }],
@@ -277,7 +278,7 @@ async function getPartnerById(id) {
   const partnerIdObj = new mongoose.Types.ObjectId(id);
   const pidStr = String(id);
 
-  const [clients, records, transfers, settlements] = await Promise.all([
+  const [clients, records, transfers, settlements, bonuses] = await Promise.all([
     Client.find({
       isDeleted: false,
       $or: [{ partner: partnerIdObj }, { 'partners.partner': partnerIdObj }],
@@ -302,6 +303,10 @@ async function getPartnerById(id) {
       'partnerPayouts.partner': partnerIdObj,
     })
       .select('client username handledByPartner handledByPartnerName direction partnerPayouts paymentAmount newStatus')
+      .lean(),
+    Bonus.find({ isDeleted: false, partner: partnerIdObj })
+      .sort({ bonusDate: -1, createdAt: -1 })
+      .limit(100)
       .lean(),
   ]);
 
@@ -445,6 +450,7 @@ async function getPartnerById(id) {
     interPartnerBalances,
     transfers,
     records: enrichedRecords,
+    bonuses,
     totals: {
       ...totals,
       netDirection:

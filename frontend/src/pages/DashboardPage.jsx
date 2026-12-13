@@ -41,7 +41,7 @@ export default function DashboardPage({ onNavigate }) {
 
   useEffect(() => {
     api
-      .get('/clients/options')
+      .get('/clients/options', { params: { includeInactive: 'true' } })
       .then((res) => setClientOptions(res.data?.data || []))
       .catch(() => {});
   }, []);
@@ -96,7 +96,7 @@ export default function DashboardPage({ onNavigate }) {
             <option value="">All Clients</option>
             {clientOptions.map((c) => (
               <option key={c._id} value={c._id}>
-                {c.clientName}
+                {c.clientName}{c.status === 'inactive' ? ' (Inactive)' : ''}
               </option>
             ))}
           </select>
@@ -160,27 +160,27 @@ export default function DashboardPage({ onNavigate }) {
 
             <div className="bg-white dark:bg-[#0F2419] rounded-2xl border border-[#8FBC8F]/45 dark:border-[#1E3A2B] p-5">
               <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-                <span>Need to Pay Clients</span>
+                <span>Clients Dena</span>
                 <ArrowUpRight className="w-4 h-4 text-amber-600" />
               </div>
               <div className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-2 tabular-nums">
                 {formatCurrency(kpis.totalToPayClient || 0, settings)}
               </div>
               <div className="text-[11px] text-slate-400 mt-1">
-                Outgoing pending dues (Den)
+                Outgoing pending dues (Dena)
               </div>
             </div>
 
             <div className="bg-[#2E8B57] text-white rounded-2xl p-5 shadow-sm shadow-[#2E8B57]/20">
               <div className="flex items-center justify-between text-xs font-medium text-[#F0FFF0]/85">
-                <span>Need to Take From Clients</span>
+                <span>Clients Lena</span>
                 <ArrowDownLeft className="w-4 h-4 text-[#F0FFF0]" />
               </div>
               <div className="text-2xl font-bold mt-2 tabular-nums">
                 {formatCurrency(kpis.totalToTakeFromClient || 0, settings)}
               </div>
               <div className="text-[11px] text-[#F0FFF0]/80 mt-1">
-                Receivables (Len) • Partner {formatCurrency(kpis.totalPartnerShareAmount || 0, settings)}
+                Receivables (Lena) • Partner {formatCurrency(kpis.totalPartnerShareAmount || 0, settings)}
               </div>
             </div>
           </div>
