@@ -106,6 +106,7 @@ const recordSchema = z.object({
   type: z.string().trim().max(100).optional().default('All Games'),
   accountType: z.string().trim().max(100).optional().default('User'),
   site: z.string().trim().min(1, 'Site is required').max(100),
+  isDirectDeposit: z.boolean().optional().default(false),
   totalCredit: z.coerce.number().finite('Total Credit must be a valid number'),
   availablePoints: z.coerce.number().finite('Available Points must be a valid number'),
   deposit: z.coerce.number().finite('Deposit must be a valid number').optional().default(0),
@@ -126,6 +127,7 @@ const recordSchema = z.object({
 });
 
 const calculatePreviewSchema = z.object({
+  isDirectDeposit: z.boolean().optional().default(false),
   totalCredit: z.coerce.number().finite().default(0),
   availablePoints: z.coerce.number().finite().default(0),
   deposit: z.coerce.number().finite().optional().default(0),

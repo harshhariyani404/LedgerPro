@@ -68,6 +68,10 @@ const recordSchema = new mongoose.Schema(
       type: Number,
       required: true,
     },
+    isDirectDeposit: {
+      type: Boolean,
+      default: false,
+    },
     originalTotalCredit: {
       type: Number,
       default: null,

@@ -170,12 +170,19 @@ export default function ClientFormModal({ open, onClose, initialClient, onSaved 
   const totalPartnerPct = Number(
     form.partners.reduce((sum, p) => sum + Number(p.sharePercentage || 0), 0).toFixed(2)
   );
-  const partnerSplitMismatch = form.partners.length > 0 && Math.abs(totalPartnerPct - 100) >= 0.01;
+  const isMasterAccount = String(form.defaultAccountType || '').trim().toLowerCase() === 'master';
+  const partnerSplitMismatch =
+    form.partners.length > 0 &&
+    (isMasterAccount ? totalPartnerPct > 100.01 : Math.abs(totalPartnerPct - 100) >= 0.01);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (partnerSplitMismatch) {
-      toast.error(`Combined partner share percentages must equal 100% (currently ${totalPartnerPct}%).`);
+      toast.error(
+        isMasterAccount
+          ? `Combined partner share percentages cannot exceed 100% (currently ${totalPartnerPct}%).`
+          : `Combined partner share percentages must equal 100% (currently ${totalPartnerPct}%).`
+      );
       return;
     }
     setSaving(true);
@@ -382,7 +389,11 @@ export default function ClientFormModal({ open, onClose, initialClient, onSaved 
                   {totalPartnerPct}%
                 </strong>{' '}
                 {form.partners.length > 0 &&
-                  (partnerSplitMismatch
+                  (isMasterAccount
+                    ? totalPartnerPct > 100.01
+                      ? `(cannot exceed 100% — ${Number((totalPartnerPct - 100).toFixed(2))}% over)`
+                      : '(Optional for Master — up to 100%)'
+                    : partnerSplitMismatch
                     ? `(must equal 100% — ${
                         totalPartnerPct < 100
                           ? `${Number((100 - totalPartnerPct).toFixed(2))}% left`

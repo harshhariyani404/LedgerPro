@@ -16,6 +16,7 @@ import { useToast } from '../context/ToastContext';
 import { formatCurrency, formatDate, formatDateTime, formatNumber, toInputDateValue } from '../utils/formatters';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import EmptyState from '../components/common/EmptyState';
+import PeriodFilterBar from '../components/common/PeriodFilterBar';
 
 const REPORT_TYPES = [
   { id: 'daily', label: 'Daily Report' },
@@ -27,22 +28,26 @@ const REPORT_TYPES = [
 ];
 
 export default function ReportsPage() {
-  const { settings } = useSettings();
+  const { settings, getMasterOptions } = useSettings();
   const toast = useToast();
+  const siteOptions = getMasterOptions('SITE', { activeOnly: false });
 
   const [activeTab, setActiveTab] = useState('weeklyMonMon');
   const [weeklyReports, setWeeklyReports] = useState([]);
   const [selectedWeekKey, setSelectedWeekKey] = useState('');
   const [weeklyLoading, setWeeklyLoading] = useState(true);
+  const [weeklySite, setWeeklySite] = useState('');
   const [weekPickDate, setWeekPickDate] = useState(toInputDateValue(new Date()));
   const [generatingWeek, setGeneratingWeek] = useState(false);
 
   const [clientOptions, setClientOptions] = useState([]);
+  const [analyticsPeriodMode, setAnalyticsPeriodMode] = useState('all');
   const [params, setParams] = useState({
     reportType: 'daily',
     startDate: '',
     endDate: '',
     clientId: '',
+    site: '',
   });
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -50,7 +55,9 @@ export default function ReportsPage() {
   const fetchWeeklyReports = useCallback(async () => {
     setWeeklyLoading(true);
     try {
-      const res = await api.get('/reports/weekly');
+      const res = await api.get('/reports/weekly', {
+        params: weeklySite ? { site: weeklySite } : {},
+      });
       const list = res.data?.data || [];
       setWeeklyReports(list);
       setSelectedWeekKey((prev) =>
@@ -61,7 +68,7 @@ export default function ReportsPage() {
     } finally {
       setWeeklyLoading(false);
     }
-  }, [toast]);
+  }, [weeklySite, toast]);
 
   useEffect(() => {
     fetchWeeklyReports();
@@ -72,6 +79,7 @@ export default function ReportsPage() {
     try {
       const res = await api.post('/reports/weekly/generate', {
         date: weekPickDate || toInputDateValue(new Date()),
+        ...(weeklySite ? { site: weeklySite } : {}),
       });
       const created = res.data?.data;
       toast.success(`Saved weekly report: ${created?.label || 'Week'}`);
@@ -89,7 +97,7 @@ export default function ReportsPage() {
     try {
       await downloadAuthenticatedFile(
         `/reports/weekly/${weekKey}/export`,
-        {},
+        weeklySite ? { site: weeklySite } : {},
         `weekly-report-${weekKey}.xlsx`
       );
       toast.success('Weekly report Excel exported.');
@@ -194,6 +202,18 @@ export default function ReportsPage() {
           {/* Weekly Controls */}
           <div className="no-print bg-white dark:bg-[#0F2419] rounded-2xl border border-[#8FBC8F]/35 p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                value={weeklySite}
+                onChange={(e) => setWeeklySite(e.target.value)}
+                className="px-3 py-1.5 text-xs font-semibold rounded-xl border border-[#8FBC8F]/45 bg-[#F0FFF0]/50 dark:bg-[#091510]"
+              >
+                <option value="">All Sites</option>
+                {siteOptions.map((s) => (
+                  <option key={s._id} value={s.label}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
               <div className="flex items-center gap-2">
                 <label className="text-xs font-semibold text-slate-500">Pick Any Date in Week:</label>
                 <input
@@ -581,17 +601,17 @@ export default function ReportsPage() {
               </option>
             ))}
           </select>
-          <input
-            type="date"
-            value={params.startDate}
-            onChange={(e) => setParams((p) => ({ ...p, startDate: e.target.value }))}
-            className="px-3 py-1.5 text-xs rounded-xl border border-[#8FBC8F]/45 bg-[#F0FFF0]/50 dark:bg-[#091510]"
-          />
-          <input
-            type="date"
-            value={params.endDate}
-            onChange={(e) => setParams((p) => ({ ...p, endDate: e.target.value }))}
-            className="px-3 py-1.5 text-xs rounded-xl border border-[#8FBC8F]/45 bg-[#F0FFF0]/50 dark:bg-[#091510]"
+          <PeriodFilterBar
+            compact
+            periodMode={analyticsPeriodMode}
+            startDate={params.startDate}
+            endDate={params.endDate}
+            site={params.site}
+            showSite
+            onChange={({ periodMode: nextMode, startDate, endDate, site }) => {
+              setAnalyticsPeriodMode(nextMode);
+              setParams((p) => ({ ...p, startDate, endDate, site }));
+            }}
           />
           <select
             value={params.clientId}

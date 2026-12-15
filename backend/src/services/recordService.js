@@ -166,7 +166,14 @@ async function findPotentialDuplicate({ clientId = null, username, excludeId = n
 
 async function previewCalculation(payload) {
   const settings = await getOrCreateSettings();
-  const calc = calculateRecordAmounts({ ...payload, sitePercentage: 0 }, settings.calculationConfig);
+  const calc = calculateRecordAmounts(
+    {
+      ...payload,
+      isDirectDeposit: Boolean(payload.isDirectDeposit),
+      sitePercentage: 0,
+    },
+    settings.calculationConfig
+  );
   return {
     ...calc,
     shareLabel: settings.defaultShareLabel,
@@ -276,7 +283,11 @@ async function getRecordById(id) {
   return enrichRecordPartnerPayTake(record, convention);
 }
 
-async function resolvePartnerSplitsInput(payload, clientDoc) {
+function isMasterAccountType(accountType) {
+  return String(accountType || '').trim().toLowerCase() === 'master';
+}
+
+async function resolvePartnerSplitsInput(payload, clientDoc, { allowPartialSplit = false } = {}) {
   const inputSplits = [];
 
   if (Array.isArray(payload.partnerSplits) && payload.partnerSplits.length > 0) {
@@ -344,7 +355,14 @@ async function resolvePartnerSplitsInput(payload, clientDoc) {
 
   if (resolved.length > 0) {
     const totalPct = resolved.reduce((sum, item) => sum + Number(item.sharePercentage || 0), 0);
-    if (Math.abs(totalPct - 100) >= 0.01) {
+    if (allowPartialSplit) {
+      if (totalPct > 100.01) {
+        throw new AppError(
+          `Combined partner share percentages cannot exceed 100% (currently ${Number(totalPct.toFixed(2))}%).`,
+          400
+        );
+      }
+    } else if (Math.abs(totalPct - 100) >= 0.01) {
       throw new AppError(
         `Combined partner share percentages must equal 100% (currently ${Number(totalPct.toFixed(2))}%).`,
         400
@@ -395,14 +413,17 @@ async function createRecord(payload) {
     return updateRecord(existingRecord._id, payload);
   }
 
+  const allowPartialSplit = isMasterAccountType(payload.accountType);
   const [resolvedSplits, handledByDoc] = await Promise.all([
-    resolvePartnerSplitsInput(payload, clientDoc),
+    resolvePartnerSplitsInput(payload, clientDoc, { allowPartialSplit }),
     resolveHandledByPartner(payload.handledByPartnerId),
   ]);
 
+  const isDirectDeposit = Boolean(payload.isDirectDeposit);
   const calc = calculateRecordAmounts(
     {
-      totalCredit: payload.totalCredit,
+      isDirectDeposit,
+      totalCredit: isDirectDeposit ? 0 : payload.totalCredit,
       availablePoints: payload.availablePoints,
       deposit: payload.deposit || 0,
       withdraw: payload.withdraw || 0,
@@ -437,6 +458,7 @@ async function createRecord(payload) {
     type: payload.type.trim(),
     accountType: payload.accountType.trim(),
     site: payload.site.trim(),
+    isDirectDeposit,
     totalCredit: calc.totalCredit,
     originalTotalCredit: calc.totalCredit,
     creditSettledReduction: 0,
@@ -508,16 +530,22 @@ async function updateRecord(id, payload) {
     });
   }
 
+  const allowPartialSplit = isMasterAccountType(payload.accountType);
   const [resolvedSplits, handledByDoc] = await Promise.all([
-    resolvePartnerSplitsInput(payload, null),
+    resolvePartnerSplitsInput(payload, null, { allowPartialSplit }),
     payload.handledByPartnerId !== undefined
       ? resolveHandledByPartner(payload.handledByPartnerId)
       : Promise.resolve(undefined),
   ]);
 
+  const isDirectDeposit =
+    payload.isDirectDeposit !== undefined
+      ? Boolean(payload.isDirectDeposit)
+      : Boolean(record.isDirectDeposit);
   const calc = calculateRecordAmounts(
     {
-      totalCredit: payload.totalCredit,
+      isDirectDeposit,
+      totalCredit: isDirectDeposit ? 0 : payload.totalCredit,
       availablePoints: payload.availablePoints,
       deposit: payload.deposit || 0,
       withdraw: payload.withdraw || 0,
@@ -543,6 +571,7 @@ async function updateRecord(id, payload) {
   record.type = payload.type.trim();
   record.accountType = payload.accountType.trim();
   record.site = payload.site.trim();
+  record.isDirectDeposit = isDirectDeposit;
   record.totalCredit = calc.totalCredit;
   record.availablePoints = calc.availablePoints;
   record.deposit = Number(payload.deposit || 0);
@@ -670,6 +699,7 @@ async function syncRecordsWithDepositOrWithdraw() {
 
     const calc = calculateRecordAmounts(
       {
+        isDirectDeposit: Boolean(record.isDirectDeposit),
         totalCredit: baseCredit,
         availablePoints: record.availablePoints,
         deposit: record.deposit || 0,
@@ -763,6 +793,7 @@ async function quickAdjustRecord(
 
   const calc = calculateRecordAmounts(
     {
+      isDirectDeposit: Boolean(record.isDirectDeposit),
       totalCredit: nextTotalCredit,
       availablePoints: nextAvailable,
       deposit: nextDeposit,

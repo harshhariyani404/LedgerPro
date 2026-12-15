@@ -9,12 +9,19 @@ import StatusBadge from '../common/StatusBadge';
 import LoadingSpinner from '../common/LoadingSpinner';
 import EmptyState from '../common/EmptyState';
 import PayoutSummaryDisplay from '../settlements/PayoutSummaryDisplay';
+import PeriodFilterBar from '../common/PeriodFilterBar';
 
 export default function ClientDetailDrawer({ clientId, onClose }) {
   const { settings } = useSettings();
   const toast = useToast();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [periodFilter, setPeriodFilter] = useState({
+    periodMode: 'all',
+    startDate: '',
+    endDate: '',
+    site: '',
+  });
   const backdropPressRef = useRef(false);
 
   useEffect(() => {
@@ -30,11 +37,17 @@ export default function ClientDetailDrawer({ clientId, onClose }) {
     if (!clientId) return;
     setLoading(true);
     api
-      .get(`/clients/${clientId}`)
+      .get(`/clients/${clientId}`, {
+        params: {
+          ...(periodFilter.startDate ? { startDate: periodFilter.startDate } : {}),
+          ...(periodFilter.endDate ? { endDate: periodFilter.endDate } : {}),
+          ...(periodFilter.site ? { site: periodFilter.site } : {}),
+        },
+      })
       .then((res) => setData(res.data?.data || null))
       .catch((err) => toast.error(getApiErrorMessage(err, 'Failed to load client details.')))
       .finally(() => setLoading(false));
-  }, [clientId, toast]);
+  }, [clientId, periodFilter, toast]);
 
   if (!clientId) return null;
 
@@ -50,7 +63,11 @@ export default function ClientDetailDrawer({ clientId, onClose }) {
     try {
       await downloadAuthenticatedFile(
         `/clients/${clientId}/export`,
-        {},
+        {
+          ...(periodFilter.startDate ? { startDate: periodFilter.startDate } : {}),
+          ...(periodFilter.endDate ? { endDate: periodFilter.endDate } : {}),
+          ...(periodFilter.site ? { site: periodFilter.site } : {}),
+        },
         `${client?.username || 'client'}-ledger.xlsx`
       );
       toast.success('Client ledger Excel exported.');
@@ -75,9 +92,24 @@ export default function ClientDetailDrawer({ clientId, onClose }) {
       <div className="w-full max-w-3xl bg-white dark:bg-[#0F2419] h-full shadow-2xl border-l border-[#8FBC8F]/40 flex flex-col">
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div>
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
               <span>{client?.clientName || 'Client Ledger'}</span>
               {client?.status && client.status !== 'active' && <StatusBadge value={client.status} />}
+              {!loading && totals.overallStatus === 'PLUS' && (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800">
+                  Plus +{formatCurrency(totals.overallAbsAmount || 0, settings)}
+                </span>
+              )}
+              {!loading && totals.overallStatus === 'MINUS' && (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800">
+                  Minus -{formatCurrency(totals.overallAbsAmount || 0, settings)}
+                </span>
+              )}
+              {!loading && totals.overallStatus === 'EVEN' && (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
+                  Even ({formatCurrency(0, settings)})
+                </span>
+              )}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Username: <span className="font-mono">{client?.username}</span> • Default Share:{' '}
@@ -110,11 +142,62 @@ export default function ClientDetailDrawer({ clientId, onClose }) {
           </div>
         </div>
 
+        <div className="px-6 py-2.5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
+          <PeriodFilterBar
+            compact
+            periodMode={periodFilter.periodMode}
+            startDate={periodFilter.startDate}
+            endDate={periodFilter.endDate}
+            site={periodFilter.site}
+            showSite
+            onChange={(next) => setPeriodFilter(next)}
+          />
+        </div>
+
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {loading ? (
             <LoadingSpinner label="Loading client records & totals..." />
           ) : (
             <>
+              <div
+                className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
+                  totals.overallStatus === 'PLUS'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800'
+                    : totals.overallStatus === 'MINUS'
+                    ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800'
+                    : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <div>
+                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Overall Client Status (Plus / Minus)
+                  </div>
+                  <div
+                    className={`text-lg font-bold mt-0.5 tabular-nums ${
+                      totals.overallStatus === 'PLUS'
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : totals.overallStatus === 'MINUS'
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {totals.overallStatus === 'PLUS'
+                      ? `In Plus (+${formatCurrency(totals.overallAbsAmount || 0, settings)})`
+                      : totals.overallStatus === 'MINUS'
+                      ? `In Minus (-${formatCurrency(totals.overallAbsAmount || 0, settings)})`
+                      : `Even (${formatCurrency(0, settings)})`}
+                  </div>
+                </div>
+                <div className="text-right text-[11px] space-y-0.5 tabular-nums">
+                  <div className="text-emerald-700 dark:text-emerald-300">
+                    Total Plus (Settled + Pending): +{formatCurrency(totals.totalPlusAmount || 0, settings)}
+                  </div>
+                  <div className="text-rose-600 dark:text-rose-400">
+                    Total Minus (Settled + Pending): -{formatCurrency(totals.totalMinusAmount || 0, settings)}
+                  </div>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
                   <div className="text-[11px] text-slate-500">Total Credit Left</div>

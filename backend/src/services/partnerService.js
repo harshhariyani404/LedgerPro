@@ -40,7 +40,35 @@ function getPartnerSplitFromRecord(record, partnerIdStr) {
   return null;
 }
 
-async function listPartners({ search = '', status = 'active', page = 1, limit = 50 } = {}) {
+function buildOptionalDateRange(field, startDate, endDate) {
+  if (!startDate && !endDate) return null;
+  const range = {};
+  if (startDate) {
+    const s = new Date(startDate);
+    if (!Number.isNaN(s.getTime())) {
+      s.setHours(0, 0, 0, 0);
+      range.$gte = s;
+    }
+  }
+  if (endDate) {
+    const e = new Date(endDate);
+    if (!Number.isNaN(e.getTime())) {
+      e.setHours(23, 59, 59, 999);
+      range.$lte = e;
+    }
+  }
+  return Object.keys(range).length > 0 ? { [field]: range } : null;
+}
+
+async function listPartners({
+  search = '',
+  status = 'active',
+  startDate = '',
+  endDate = '',
+  site = '',
+  page = 1,
+  limit = 50,
+} = {}) {
   const query = { isDeleted: false };
   if (status && status !== 'all') {
     query.status = status;
@@ -62,8 +90,11 @@ async function listPartners({ search = '', status = 'active', page = 1, limit = 
 
   const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
   const partnerIds = partners.map((p) => p._id);
+  const recDateFilter = buildOptionalDateRange('startDate', startDate, endDate);
+  const trDateFilter = buildOptionalDateRange('transferDate', startDate, endDate);
+  const setDateFilter = buildOptionalDateRange('settlementDate', startDate, endDate);
 
-  const [clients, records, transfers, settlements, bonuses] = await Promise.all([
+  const [clients, records, transfers, settlements] = await Promise.all([
     Client.find({
       isDeleted: false,
       $or: [{ partner: { $in: partnerIds } }, { 'partners.partner': { $in: partnerIds } }],
@@ -73,6 +104,8 @@ async function listPartners({ search = '', status = 'active', page = 1, limit = 
     Record.find({
       isDeleted: false,
       $or: [{ partner: { $in: partnerIds } }, { 'partnerSplits.partner': { $in: partnerIds } }],
+      ...(recDateFilter || {}),
+      ...(site ? { site } : {}),
     })
       .select(
         'partner partnerSharePercentage partnerShareAmount partnerSplits handledByPartner ourShareAmount settledAmount settlementStatus'
@@ -81,10 +114,12 @@ async function listPartners({ search = '', status = 'active', page = 1, limit = 
     PartnerTransfer.find({
       isDeleted: false,
       $or: [{ fromPartner: { $in: partnerIds } }, { toPartner: { $in: partnerIds } }],
+      ...(trDateFilter || {}),
     }).lean(),
     Settlement.find({
       newStatus: { $ne: 'CANCELLED' },
       'partnerPayouts.partner': { $in: partnerIds },
+      ...(setDateFilter || {}),
     })
       .select('handledByPartner handledByPartnerName direction partnerPayouts paymentAmount newStatus')
       .lean(),
@@ -262,7 +297,7 @@ async function listActivePartnersForSelect({ includeSites = false } = {}) {
   });
 }
 
-async function getPartnerById(id) {
+async function getPartnerById(id, { startDate = '', endDate = '', site = '' } = {}) {
   if (!mongoose.isValidObjectId(id)) {
     throw new AppError('Invalid partner ID.', 400);
   }
@@ -277,6 +312,10 @@ async function getPartnerById(id) {
   const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
   const partnerIdObj = new mongoose.Types.ObjectId(id);
   const pidStr = String(id);
+  const recDateFilter = buildOptionalDateRange('startDate', startDate, endDate);
+  const trDateFilter = buildOptionalDateRange('transferDate', startDate, endDate);
+  const setDateFilter = buildOptionalDateRange('settlementDate', startDate, endDate);
+  const bonusDateFilter = buildOptionalDateRange('bonusDate', startDate, endDate);
 
   const [clients, records, transfers, settlements, bonuses] = await Promise.all([
     Client.find({
@@ -288,6 +327,8 @@ async function getPartnerById(id) {
     Record.find({
       isDeleted: false,
       $or: [{ partner: partnerIdObj }, { 'partnerSplits.partner': partnerIdObj }],
+      ...(recDateFilter || {}),
+      ...(site ? { site } : {}),
     })
       .sort({ startDate: -1 })
       .limit(200)
@@ -295,16 +336,23 @@ async function getPartnerById(id) {
     PartnerTransfer.find({
       isDeleted: false,
       $or: [{ fromPartner: partnerIdObj }, { toPartner: partnerIdObj }],
+      ...(trDateFilter || {}),
     })
       .sort({ transferDate: -1, createdAt: -1 })
       .lean(),
     Settlement.find({
       newStatus: { $ne: 'CANCELLED' },
       'partnerPayouts.partner': partnerIdObj,
+      ...(setDateFilter || {}),
     })
       .select('client username handledByPartner handledByPartnerName direction partnerPayouts paymentAmount newStatus')
       .lean(),
-    Bonus.find({ isDeleted: false, partner: partnerIdObj })
+    Bonus.find({
+      isDeleted: false,
+      partner: partnerIdObj,
+      ...(bonusDateFilter || {}),
+      ...(site ? { site } : {}),
+    })
       .sort({ bonusDate: -1, createdAt: -1 })
       .limit(100)
       .lean(),

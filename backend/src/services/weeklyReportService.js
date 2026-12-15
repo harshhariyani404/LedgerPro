@@ -77,15 +77,17 @@ function getRecordSplits(r) {
   return [];
 }
 
-async function computeAndSaveWeeklyReport(dateOrWeekKey) {
+async function computeAndSaveWeeklyReport(dateOrWeekKey, { site = '', persist = true } = {}) {
   const { weekKey, weekStartDate, weekEndDate, label } = resolveMondayWeekBounds(dateOrWeekKey);
   const settings = await getOrCreateSettings();
   const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
+  const cleanSite = String(site || '').trim();
 
-  const [records, settlements, transfers, allPartners] = await Promise.all([
+  const [records, rawSettlements, transfers, allPartners] = await Promise.all([
     Record.find({
       isDeleted: false,
       startDate: { $gte: weekStartDate, $lt: weekEndDate },
+      ...(cleanSite ? { site: cleanSite } : {}),
     })
       .populate('client', 'clientName username status')
       .lean(),
@@ -94,6 +96,7 @@ async function computeAndSaveWeeklyReport(dateOrWeekKey) {
       settlementDate: { $gte: weekStartDate, $lt: weekEndDate },
     })
       .populate('client', 'clientName username status')
+      .populate('record', 'site')
       .lean(),
     PartnerTransfer.find({
       isDeleted: false,
@@ -101,6 +104,10 @@ async function computeAndSaveWeeklyReport(dateOrWeekKey) {
     }).lean(),
     Partner.find({ isDeleted: false }).select('partnerName username').lean(),
   ]);
+
+  const settlements = cleanSite
+    ? rawSettlements.filter((s) => s.record?.site === cleanSite)
+    : rawSettlements;
 
   const partnerMetaMap = new Map(allPartners.map((p) => [String(p._id), p]));
 
@@ -368,39 +375,43 @@ async function computeAndSaveWeeklyReport(dateOrWeekKey) {
     })
     .sort((a, b) => b.netEarned - a.netEarned || b.totalExpectedShare - a.totalExpectedShare || a.partnerName.localeCompare(b.partnerName));
 
+  const payload = {
+    weekKey,
+    weekStartDate,
+    weekEndDate,
+    label: cleanSite ? `${label} • ${cleanSite}` : label,
+    summary: {
+      totalClients: clientBreakdown.length,
+      totalPartners: partnerBreakdown.length,
+      totalRecords: records.length,
+      totalCredit: round2(totalCredit),
+      totalAvailablePoints: round2(totalAvailablePoints),
+      totalFinalPoints: round2(totalFinalPoints),
+      totalOurShareAmount: round2(totalOurShareAmount),
+      totalSettledAmount: round2(totalSettledAmount),
+      settlementCount: settlementRows.length,
+      totalLenaPending: round2(totalLenaPending),
+      totalDenaPending: round2(totalDenaPending),
+      totalPartnerEarned: round2(totalPartnerEarned),
+      totalPartnerPaid: round2(totalPartnerPaid),
+      totalPartnerNetEarned: round2(totalPartnerEarned - totalPartnerPaid),
+    },
+    clientBreakdown,
+    partnerBreakdown,
+    paymentMethodBreakdown: Array.from(methodAggMap.values()).sort((a, b) => b.totalAmount - a.totalAmount),
+    settlements: settlementRows.sort(
+      (a, b) => new Date(b.settlementDate) - new Date(a.settlementDate)
+    ),
+    generatedAt: new Date(),
+  };
+
+  if (!persist || cleanSite) {
+    return payload;
+  }
+
   const doc = await WeeklyReport.findOneAndUpdate(
     { weekKey },
-    {
-      $set: {
-        weekKey,
-        weekStartDate,
-        weekEndDate,
-        label,
-        summary: {
-          totalClients: clientBreakdown.length,
-          totalPartners: partnerBreakdown.length,
-          totalRecords: records.length,
-          totalCredit: round2(totalCredit),
-          totalAvailablePoints: round2(totalAvailablePoints),
-          totalFinalPoints: round2(totalFinalPoints),
-          totalOurShareAmount: round2(totalOurShareAmount),
-          totalSettledAmount: round2(totalSettledAmount),
-          settlementCount: settlementRows.length,
-          totalLenaPending: round2(totalLenaPending),
-          totalDenaPending: round2(totalDenaPending),
-          totalPartnerEarned: round2(totalPartnerEarned),
-          totalPartnerPaid: round2(totalPartnerPaid),
-          totalPartnerNetEarned: round2(totalPartnerEarned - totalPartnerPaid),
-        },
-        clientBreakdown,
-        partnerBreakdown,
-        paymentMethodBreakdown: Array.from(methodAggMap.values()).sort((a, b) => b.totalAmount - a.totalAmount),
-        settlements: settlementRows.sort(
-          (a, b) => new Date(b.settlementDate) - new Date(a.settlementDate)
-        ),
-        generatedAt: new Date(),
-      },
-    },
+    { $set: payload },
     { upsert: true, new: true }
   ).lean();
 
@@ -411,10 +422,15 @@ async function computeAndSaveWeeklyReport(dateOrWeekKey) {
  * Finds all Monday-to-Monday weeks that have any Record, Settlement, or PartnerTransfer
  * (plus the current week) and stores/refreshes their WeeklyReport snapshots.
  */
-async function syncAllWeeklyReports() {
+async function syncAllWeeklyReports({ site = '' } = {}) {
+  const cleanSite = String(site || '').trim();
   const [recDates, setDates, trDates] = await Promise.all([
-    Record.find({ isDeleted: false }).select('startDate').lean(),
-    Settlement.find({ newStatus: { $ne: 'CANCELLED' } }).select('settlementDate').lean(),
+    Record.find({ isDeleted: false, ...(cleanSite ? { site: cleanSite } : {}) })
+      .select('startDate')
+      .lean(),
+    Settlement.find({ newStatus: { $ne: 'CANCELLED' } })
+      .select('settlementDate')
+      .lean(),
     PartnerTransfer.find({ isDeleted: false }).select('transferDate').lean(),
   ]);
 
@@ -427,26 +443,36 @@ async function syncAllWeeklyReports() {
 
   addDate(new Date()); // always include current week
   recDates.forEach((r) => addDate(r.startDate));
-  setDates.forEach((s) => addDate(s.settlementDate));
-  trDates.forEach((t) => addDate(t.transferDate));
+  if (!cleanSite) {
+    setDates.forEach((s) => addDate(s.settlementDate));
+    trDates.forEach((t) => addDate(t.transferDate));
+  }
 
   const results = [];
   for (const [, weekStartDate] of weekMap.entries()) {
-    const doc = await computeAndSaveWeeklyReport(weekStartDate);
+    const doc = await computeAndSaveWeeklyReport(weekStartDate, {
+      site: cleanSite,
+      persist: !cleanSite,
+    });
     results.push(doc);
   }
   return results.sort((a, b) => new Date(b.weekStartDate) - new Date(a.weekStartDate));
 }
 
-async function listWeeklyReports({ autoSync = true } = {}) {
-  if (autoSync) {
-    return syncAllWeeklyReports();
+async function listWeeklyReports({ autoSync = true, site = '' } = {}) {
+  const cleanSite = String(site || '').trim();
+  if (autoSync || cleanSite) {
+    return syncAllWeeklyReports({ site: cleanSite });
   }
   return WeeklyReport.find().sort({ weekStartDate: -1 }).lean();
 }
 
-async function getWeeklyReportByKey(weekKey) {
+async function getWeeklyReportByKey(weekKey, { site = '' } = {}) {
+  const cleanSite = String(site || '').trim();
   const { weekKey: normalizedKey, weekStartDate } = resolveMondayWeekBounds(weekKey);
+  if (cleanSite) {
+    return computeAndSaveWeeklyReport(weekStartDate, { site: cleanSite, persist: false });
+  }
   let doc = await WeeklyReport.findOne({ weekKey: normalizedKey }).lean();
   if (!doc) {
     doc = await computeAndSaveWeeklyReport(weekStartDate);

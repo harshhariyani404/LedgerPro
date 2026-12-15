@@ -10,13 +10,19 @@ import EmptyState from '../components/common/EmptyState';
 import SettlementActionModal from '../components/settlements/SettlementActionModal';
 import QuickSettlementModal from '../components/settlements/QuickSettlementModal';
 import PayoutSummaryDisplay from '../components/settlements/PayoutSummaryDisplay';
+import PeriodFilterBar from '../components/common/PeriodFilterBar';
 
 export default function SettlementsPage() {
   const { settings } = useSettings();
   const toast = useToast();
 
   const [tab, setTab] = useState('pending');
-  const [filters, setFilters] = useState({ startDate: '', endDate: '' });
+  const [filters, setFilters] = useState({
+    periodMode: 'all',
+    startDate: '',
+    endDate: '',
+    site: '',
+  });
   const [overview, setOverview] = useState(null);
   const [allRecords, setAllRecords] = useState([]);
   const [history, setHistory] = useState([]);
@@ -31,6 +37,7 @@ export default function SettlementsPage() {
       const params = {};
       if (filters.startDate) params.startDate = filters.startDate;
       if (filters.endDate) params.endDate = filters.endDate;
+      if (filters.site) params.site = filters.site;
 
       const [ovRes, allRes, histRes] = await Promise.all([
         api.get('/settlements/overview', { params }),
@@ -137,17 +144,14 @@ export default function SettlementsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="date"
-            value={filters.startDate}
-            onChange={(e) => setFilters((f) => ({ ...f, startDate: e.target.value }))}
-            className="px-2.5 py-1.5 text-xs rounded-xl border border-[#8FBC8F]/45 bg-[#F0FFF0]/50 dark:bg-[#091510]"
-          />
-          <input
-            type="date"
-            value={filters.endDate}
-            onChange={(e) => setFilters((f) => ({ ...f, endDate: e.target.value }))}
-            className="px-2.5 py-1.5 text-xs rounded-xl border border-[#8FBC8F]/45 bg-[#F0FFF0]/50 dark:bg-[#091510]"
+          <PeriodFilterBar
+            compact
+            periodMode={filters.periodMode}
+            startDate={filters.startDate}
+            endDate={filters.endDate}
+            site={filters.site}
+            showSite
+            onChange={(next) => setFilters(next)}
           />
           <button
             type="button"

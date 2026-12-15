@@ -641,8 +641,22 @@ function appendMasterRecordsSheet(workbook, sheetName, records, settings) {
   return sheet;
 }
 
-async function exportClientLedger({ clientId }) {
-  const [settings, detail] = await Promise.all([getOrCreateSettings(), getClientById(clientId)]);
+function formatOverallPlusMinusText(overallStatus, overallNetAmount, symbol = '₹') {
+  const num = Number(overallNetAmount || 0);
+  if (overallStatus === 'PLUS') {
+    return `PLUS (+${symbol}${Math.abs(num).toLocaleString('en-IN', { maximumFractionDigits: 2 })})`;
+  }
+  if (overallStatus === 'MINUS') {
+    return `MINUS (-${symbol}${Math.abs(num).toLocaleString('en-IN', { maximumFractionDigits: 2 })})`;
+  }
+  return `EVEN (${symbol}0)`;
+}
+
+async function exportClientLedger({ clientId, startDate = '', endDate = '', site = '' }) {
+  const [settings, detail] = await Promise.all([
+    getOrCreateSettings(),
+    getClientById(clientId, { startDate, endDate, site }),
+  ]);
   const { client, totals, partnerBreakdown, records, settlementHistory, clientHistory = [] } = detail;
   const symbol = settings.currencySymbol || '₹';
 
@@ -690,8 +704,8 @@ async function exportClientLedger({ clientId }) {
     Number(totals.totalSettledAmount || 0),
     'Pending Share:',
     Number(totals.remainingShareAmount ?? totals.totalOurShareAmount ?? 0),
-    'Records:',
-    records.length,
+    'Overall (Plus / Minus):',
+    formatOverallPlusMinusText(totals.overallStatus, totals.overallNetAmount, symbol),
   ]);
   kpiRow.eachCell((cell) => {
     cell.font = { bold: true, size: 10 };
@@ -699,6 +713,14 @@ async function exportClientLedger({ clientId }) {
     cell.border = LEDGER_THIN_BORDER;
     if (typeof cell.value === 'number') cell.numFmt = '#,##0.##';
   });
+  const overallCell = kpiRow.getCell(10);
+  if (totals.overallStatus === 'PLUS') {
+    overallCell.fill = LENA_FILL;
+    overallCell.font = { bold: true, size: 10, color: { argb: 'FF166534' } };
+  } else if (totals.overallStatus === 'MINUS') {
+    overallCell.fill = DENA_FILL;
+    overallCell.font = { bold: true, size: 10, color: { argb: 'FF991B1B' } };
+  }
 
   if (partnerBreakdown.length > 0) {
     const pLine = partnerBreakdown
@@ -940,15 +962,37 @@ async function exportClientLedger({ clientId }) {
   };
 }
 
-async function exportClientsReport({ search = '', status = 'non_archived' } = {}) {
+async function exportClientsReport({
+  search = '',
+  status = 'non_archived',
+  overallStatus = '',
+  startDate = '',
+  endDate = '',
+  site = '',
+} = {}) {
   const [settings, clientListRes] = await Promise.all([
     getOrCreateSettings(),
-    listClients({ search, status, page: 1, limit: 200 }),
+    listClients({ search, status, overallStatus, startDate, endDate, site, page: 1, limit: 200 }),
   ]);
   const clients = clientListRes.items || [];
   const clientIds = clients.map((c) => c._id);
+  const recordFilter = { isDeleted: false, client: { $in: clientIds } };
+  if (site) recordFilter.site = site;
+  if (startDate || endDate) {
+    recordFilter.startDate = {};
+    if (startDate) {
+      const s = new Date(startDate);
+      s.setHours(0, 0, 0, 0);
+      recordFilter.startDate.$gte = s;
+    }
+    if (endDate) {
+      const e = new Date(endDate);
+      e.setHours(23, 59, 59, 999);
+      recordFilter.startDate.$lte = e;
+    }
+  }
   const allRecords = clientIds.length
-    ? await Record.find({ isDeleted: false, client: { $in: clientIds } }).sort({ startDate: -1, _id: -1 }).lean()
+    ? await Record.find(recordFilter).sort({ startDate: -1, _id: -1 }).lean()
     : [];
 
   await logActivity({
@@ -980,6 +1024,8 @@ async function exportClientsReport({ search = '', status = 'non_archived' } = {}
     { header: 'Lena', key: 'toTakeFromClient', width: 16 },
     { header: 'Dena', key: 'toPayClient', width: 16 },
     { header: 'Net Lena / Dena', key: 'netLenaDena', width: 18 },
+    { header: 'Overall Status', key: 'overallStatusLabel', width: 14 },
+    { header: 'Overall Net (+/-)', key: 'overallNetAmount', width: 18 },
   ];
   sheet.columns = cols;
   styleOrangeHeader(sheet.getRow(1));
@@ -993,6 +1039,7 @@ async function exportClientsReport({ search = '', status = 'non_archived' } = {}
     totalSettledAmount: 0,
     toTakeFromClient: 0,
     toPayClient: 0,
+    overallNetAmount: 0,
   };
 
   for (const c of clients) {
@@ -1014,6 +1061,9 @@ async function exportClientsReport({ search = '', status = 'non_archived' } = {}
       toTakeFromClient: Number(st.toTakeFromClient || 0),
       toPayClient: Number(st.toPayClient || 0),
       netLenaDena: formatLenaDenaText(st.netDirection, st.netAmount, symbol),
+      overallStatusLabel:
+        st.overallStatus === 'PLUS' ? 'PLUS' : st.overallStatus === 'MINUS' ? 'MINUS' : 'EVEN',
+      overallNetAmount: Number(st.overallNetAmount || 0),
     };
 
     Object.keys(totals).forEach((k) => {
@@ -1029,7 +1079,7 @@ async function exportClientsReport({ search = '', status = 'non_archived' } = {}
         vertical: 'middle',
         horizontal: ['clientName', 'username', 'partners'].includes(key)
           ? 'left'
-          : ['status', 'defaultSite', 'defaultShare', 'netLenaDena'].includes(key)
+          : ['status', 'defaultSite', 'defaultShare', 'netLenaDena', 'overallStatusLabel'].includes(key)
           ? 'center'
           : 'right',
       };
@@ -1047,6 +1097,15 @@ async function exportClientsReport({ search = '', status = 'non_archived' } = {}
           cell.font = { bold: true, size: 10, color: { argb: 'FF991B1B' } };
         }
       }
+      if (key === 'overallStatusLabel' || key === 'overallNetAmount') {
+        if (st.overallStatus === 'PLUS') {
+          cell.fill = LENA_FILL;
+          cell.font = { bold: true, size: 10, color: { argb: 'FF166534' } };
+        } else if (st.overallStatus === 'MINUS') {
+          cell.fill = DENA_FILL;
+          cell.font = { bold: true, size: 10, color: { argb: 'FF991B1B' } };
+        }
+      }
     });
   }
 
@@ -1059,6 +1118,12 @@ async function exportClientsReport({ search = '', status = 'non_archived' } = {}
     defaultShare: '',
     ...totals,
     netLenaDena: '',
+    overallStatusLabel:
+      Math.abs(totals.overallNetAmount) < 0.01
+        ? 'EVEN'
+        : totals.overallNetAmount > 0
+        ? 'PLUS'
+        : 'MINUS',
   });
   totalRow.eachCell({ includeEmpty: true }, (cell) => {
     cell.font = { bold: true, size: 10 };
@@ -1079,15 +1144,32 @@ async function exportClientsReport({ search = '', status = 'non_archived' } = {}
   };
 }
 
-async function exportPartnerLedger({ partnerId }) {
-  const [settings, detail, partnerSettlements] = await Promise.all([
+async function exportPartnerLedger({ partnerId, startDate = '', endDate = '', site = '' }) {
+  const setFilter = { 'partnerPayouts.partner': partnerId };
+  if (startDate || endDate) {
+    setFilter.settlementDate = {};
+    if (startDate) {
+      const s = new Date(startDate);
+      s.setHours(0, 0, 0, 0);
+      setFilter.settlementDate.$gte = s;
+    }
+    if (endDate) {
+      const e = new Date(endDate);
+      e.setHours(23, 59, 59, 999);
+      setFilter.settlementDate.$lte = e;
+    }
+  }
+  const [settings, detail, rawPartnerSettlements] = await Promise.all([
     getOrCreateSettings(),
-    getPartnerById(partnerId),
-    Settlement.find({ 'partnerPayouts.partner': partnerId })
+    getPartnerById(partnerId, { startDate, endDate, site }),
+    Settlement.find(setFilter)
       .populate('record', 'site startDate')
       .sort({ settlementDate: 1, createdAt: 1 })
       .lean(),
   ]);
+  const partnerSettlements = site
+    ? rawPartnerSettlements.filter((s) => s.record?.site === site)
+    : rawPartnerSettlements;
 
   const { partner, clientBreakdown, interPartnerBalances, transfers, records, totals } = detail;
   const symbol = settings.currencySymbol || '₹';
@@ -1415,20 +1497,33 @@ async function exportPartnerLedger({ partnerId }) {
   };
 }
 
-async function exportPartnersReport({ search = '', status = 'active' } = {}) {
+async function exportPartnersReport({ search = '', status = 'active', startDate = '', endDate = '', site = '' } = {}) {
   const [settings, partnerListRes] = await Promise.all([
     getOrCreateSettings(),
-    listPartners({ search, status, page: 1, limit: 200 }),
+    listPartners({ search, status, startDate, endDate, site, page: 1, limit: 200 }),
   ]);
   const partners = partnerListRes.items || [];
   const partnerIds = partners.map((p) => p._id);
+  const recordFilter = {
+    isDeleted: false,
+    $or: [{ partner: { $in: partnerIds } }, { 'partnerSplits.partner': { $in: partnerIds } }],
+  };
+  if (site) recordFilter.site = site;
+  if (startDate || endDate) {
+    recordFilter.startDate = {};
+    if (startDate) {
+      const s = new Date(startDate);
+      s.setHours(0, 0, 0, 0);
+      recordFilter.startDate.$gte = s;
+    }
+    if (endDate) {
+      const e = new Date(endDate);
+      e.setHours(23, 59, 59, 999);
+      recordFilter.startDate.$lte = e;
+    }
+  }
   const allRecords = partnerIds.length
-    ? await Record.find({
-        isDeleted: false,
-        $or: [{ partner: { $in: partnerIds } }, { 'partnerSplits.partner': { $in: partnerIds } }],
-      })
-        .sort({ startDate: -1, _id: -1 })
-        .lean()
+    ? await Record.find(recordFilter).sort({ startDate: -1, _id: -1 }).lean()
     : [];
 
   await logActivity({
@@ -1555,10 +1650,10 @@ async function exportPartnersReport({ search = '', status = 'active' } = {}) {
   };
 }
 
-async function exportWeeklyReportExcel({ weekKey }) {
+async function exportWeeklyReportExcel({ weekKey, site = '' }) {
   const [settings, report] = await Promise.all([
     getOrCreateSettings(),
-    getWeeklyReportByKey(weekKey),
+    getWeeklyReportByKey(weekKey, { site }),
   ]);
   const symbol = settings.currencySymbol || '₹';
   const sum = report.summary || {};

@@ -21,6 +21,7 @@ import EmptyState from '../components/common/EmptyState';
 import ConfirmDialog from '../components/common/ConfirmDialog';
 import ClientFormModal from '../components/clients/ClientFormModal';
 import ClientDetailDrawer from '../components/clients/ClientDetailDrawer';
+import PeriodFilterBar from '../components/common/PeriodFilterBar';
 
 export default function ClientsPage() {
   const { settings } = useSettings();
@@ -31,6 +32,13 @@ export default function ClientsPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('non_archived');
+  const [overallFilter, setOverallFilter] = useState('');
+  const [periodFilter, setPeriodFilter] = useState({
+    periodMode: 'all',
+    startDate: '',
+    endDate: '',
+    site: '',
+  });
   const [formOpen, setFormOpen] = useState(false);
   const [editingClient, setEditingClient] = useState(null);
   const [viewClientId, setViewClientId] = useState(null);
@@ -42,7 +50,15 @@ export default function ClientsPage() {
     setLoading(true);
     try {
       const res = await api.get('/clients', {
-        params: { search: search.trim(), status: statusFilter, limit: 100 },
+        params: {
+          search: search.trim(),
+          status: statusFilter,
+          ...(overallFilter ? { overallStatus: overallFilter } : {}),
+          ...(periodFilter.startDate ? { startDate: periodFilter.startDate } : {}),
+          ...(periodFilter.endDate ? { endDate: periodFilter.endDate } : {}),
+          ...(periodFilter.site ? { site: periodFilter.site } : {}),
+          limit: 100,
+        },
       });
       setClients(res.data?.data?.items || []);
       if (res.data?.data?.counts) {
@@ -53,7 +69,7 @@ export default function ClientsPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, statusFilter, toast]);
+  }, [search, statusFilter, overallFilter, periodFilter, toast]);
 
   useEffect(() => {
     const timer = setTimeout(fetchClients, 200);
@@ -103,7 +119,14 @@ export default function ClientsPage() {
     try {
       await downloadAuthenticatedFile(
         '/clients/export',
-        { search: search.trim(), status: statusFilter },
+        {
+          search: search.trim(),
+          status: statusFilter,
+          ...(overallFilter ? { overallStatus: overallFilter } : {}),
+          ...(periodFilter.startDate ? { startDate: periodFilter.startDate } : {}),
+          ...(periodFilter.endDate ? { endDate: periodFilter.endDate } : {}),
+          ...(periodFilter.site ? { site: periodFilter.site } : {}),
+        },
         'clients-ledger-report.xlsx'
       );
       toast.success('Clients ledger report exported.');
@@ -116,7 +139,11 @@ export default function ClientsPage() {
     try {
       await downloadAuthenticatedFile(
         `/clients/${client._id}/export`,
-        {},
+        {
+          ...(periodFilter.startDate ? { startDate: periodFilter.startDate } : {}),
+          ...(periodFilter.endDate ? { endDate: periodFilter.endDate } : {}),
+          ...(periodFilter.site ? { site: periodFilter.site } : {}),
+        },
         `${client.username || 'client'}-ledger.xlsx`
       );
       toast.success(`Exported ledger for "${client.clientName}".`);
@@ -125,65 +152,123 @@ export default function ClientsPage() {
     }
   };
 
+  const plusClients = clients.filter((c) => c.stats?.overallStatus === 'PLUS');
+  const minusClients = clients.filter((c) => c.stats?.overallStatus === 'MINUS');
+  const totalPlusSum = plusClients.reduce((sum, c) => sum + Number(c.stats?.overallAbsAmount || 0), 0);
+  const totalMinusSum = minusClients.reduce((sum, c) => sum + Number(c.stats?.overallAbsAmount || 0), 0);
+
   return (
     <div className="space-y-6">
-      {/* Toolbar */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3 flex-1">
-          <div className="relative min-w-[240px] flex-1 max-w-sm">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search client name, username, site..."
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#3CB371]"
-            />
+      {/* Overall Plus / Minus Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
+          <div className="text-xs font-medium text-slate-500">Clients Shown</div>
+          <div className="text-2xl font-bold mt-1 tabular-nums text-slate-900 dark:text-white">
+            {clients.length}
           </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
-          >
-            <option value="non_archived">
-              Active & Inactive ({counts.active + counts.inactive})
-            </option>
-            <option value="active">Active Only ({counts.active})</option>
-            <option value="inactive">Inactive Only ({counts.inactive})</option>
-            <option value="archived">Archived ({counts.archived})</option>
-            <option value="all">All Clients</option>
-          </select>
-          {counts.inactive > 0 && statusFilter !== 'inactive' && (
+          <div className="text-[11px] text-slate-400 mt-0.5">
+            {plusClients.length} Plus • {minusClients.length} Minus
+          </div>
+        </div>
+        <div className="bg-[#2E8B57] text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-medium text-[#F0FFF0]/85">
+            Overall In Plus ({plusClients.length})
+          </div>
+          <div className="text-2xl font-bold mt-1 tabular-nums">
+            +{formatCurrency(totalPlusSum, settings)}
+          </div>
+          <div className="text-[11px] text-[#F0FFF0]/75 mt-0.5">Net winning clients (Settled + Pending)</div>
+        </div>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-900/60 p-4 shadow-sm">
+          <div className="text-xs font-medium text-rose-600 dark:text-rose-400">
+            Overall In Minus ({minusClients.length})
+          </div>
+          <div className="text-2xl font-bold mt-1 tabular-nums text-rose-600 dark:text-rose-400">
+            -{formatCurrency(totalMinusSum, settings)}
+          </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">Net losing clients (Settled + Pending)</div>
+        </div>
+      </div>
+
+      {/* Toolbar */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 flex-1">
+            <div className="relative min-w-[240px] flex-1 max-w-sm">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search client name, username, site..."
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#3CB371]"
+              />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
+            >
+              <option value="non_archived">
+                Active & Inactive ({counts.active + counts.inactive})
+              </option>
+              <option value="active">Active Only ({counts.active})</option>
+              <option value="inactive">Inactive Only ({counts.inactive})</option>
+              <option value="archived">Archived ({counts.archived})</option>
+              <option value="all">All Clients</option>
+            </select>
+            <select
+              value={overallFilter}
+              onChange={(e) => setOverallFilter(e.target.value)}
+              className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
+            >
+              <option value="">Overall: All (+/-)</option>
+              <option value="PLUS">In Plus (+)</option>
+              <option value="MINUS">In Minus (-)</option>
+              <option value="EVEN">Even (0)</option>
+            </select>
+            {counts.inactive > 0 && statusFilter !== 'inactive' && (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('inactive')}
+                className="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800 text-[11px] font-semibold hover:opacity-90"
+              >
+                {counts.inactive} Inactive
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setStatusFilter('inactive')}
-              className="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800 text-[11px] font-semibold hover:opacity-90"
+              onClick={handleExportAllClients}
+              className="px-3.5 py-2 rounded-xl border border-[#8FBC8F] bg-[#F0FFF0] hover:bg-[#E2F8E2] text-[#2E8B57] dark:bg-[#173526] dark:text-[#8FBC8F] text-xs font-semibold flex items-center gap-1.5"
             >
-              {counts.inactive} Inactive
+              <Download className="w-4 h-4" />
+              Export Excel
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingClient(null);
+                setFormOpen(true);
+              }}
+              className="px-4 py-2 rounded-xl bg-[#3CB371] hover:bg-[#2E8B57] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+            >
+              <Plus className="w-4 h-4" />
+              Add Client
+            </button>
+          </div>
         </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportAllClients}
-            className="px-3.5 py-2 rounded-xl border border-[#8FBC8F] bg-[#F0FFF0] hover:bg-[#E2F8E2] text-[#2E8B57] dark:bg-[#173526] dark:text-[#8FBC8F] text-xs font-semibold flex items-center gap-1.5"
-          >
-            <Download className="w-4 h-4" />
-            Export Excel
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingClient(null);
-              setFormOpen(true);
-            }}
-            className="px-4 py-2 rounded-xl bg-[#3CB371] hover:bg-[#2E8B57] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
-          >
-            <Plus className="w-4 h-4" />
-            Add Client
-          </button>
+        <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+          <PeriodFilterBar
+            periodMode={periodFilter.periodMode}
+            startDate={periodFilter.startDate}
+            endDate={periodFilter.endDate}
+            site={periodFilter.site}
+            showSite
+            onChange={(next) => setPeriodFilter(next)}
+          />
         </div>
       </div>
 
@@ -222,6 +307,7 @@ export default function ClientsPage() {
                   <th className="px-4 py-3.5 text-right font-semibold">Records</th>
                   <th className="px-4 py-3.5 text-right font-semibold">Total Share</th>
                   <th className="px-4 py-3.5 text-right font-semibold">Lena / Dena</th>
+                  <th className="px-4 py-3.5 text-right font-semibold">Overall (+ / -)</th>
                   <th className="px-4 py-3.5 text-center font-semibold">Status</th>
                   <th className="px-4 py-3.5 text-right font-semibold">Actions</th>
                 </tr>
@@ -283,6 +369,19 @@ export default function ClientsPage() {
                         </span>
                       ) : (
                         <span className="text-slate-400">Settled</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3.5 text-right font-semibold tabular-nums whitespace-nowrap">
+                      {c.stats?.overallStatus === 'PLUS' ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800">
+                          Plus +{formatCurrency(c.stats.overallAbsAmount || 0, settings)}
+                        </span>
+                      ) : c.stats?.overallStatus === 'MINUS' ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800">
+                          Minus -{formatCurrency(c.stats.overallAbsAmount || 0, settings)}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">Even ({formatCurrency(0, settings)})</span>
                       )}
                     </td>
                     <td className="px-4 py-3.5 text-center">

@@ -76,6 +76,7 @@ function computeUplinePayTake(
 
 function calculateRecordValues(
   {
+    isDirectDeposit = false,
     totalCredit,
     availablePoints,
     deposit = 0,
@@ -104,7 +105,7 @@ function calculateRecordValues(
   let withdrawDec;
   let sharePctDec;
   try {
-    creditDec = new Decimal(totalCredit ?? 0);
+    creditDec = isDirectDeposit ? new Decimal(0) : new Decimal(totalCredit ?? 0);
     availableDec = new Decimal(availablePoints ?? 0);
     depositDec = new Decimal(deposit ?? 0);
     withdrawDec = new Decimal(withdraw ?? 0);
@@ -127,7 +128,9 @@ function calculateRecordValues(
     throw new AppError('Our Share Percentage must be between 0 and 100.', 400);
   }
 
-  const effectiveAvailableDec = availableDec.plus(depositDec).plus(withdrawDec);
+  const effectiveAvailableDec = isDirectDeposit
+    ? availableDec.plus(withdrawDec)
+    : availableDec.plus(depositDec).plus(withdrawDec);
   const rawFinalDec =
     formula === 'CREDIT_MINUS_AVAILABLE'
       ? creditDec.minus(effectiveAvailableDec)

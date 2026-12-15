@@ -18,23 +18,35 @@ const exportReport = asyncHandler(async (req, res) => {
 
 const listWeeklyReports = asyncHandler(async (req, res) => {
   const autoSync = req.query.sync !== 'false';
-  const items = await weeklyReportService.listWeeklyReports({ autoSync });
+  const items = await weeklyReportService.listWeeklyReports({
+    autoSync,
+    site: req.query.site || '',
+  });
   res.json({ success: true, data: items });
 });
 
 const getWeeklyReport = asyncHandler(async (req, res) => {
-  const doc = await weeklyReportService.getWeeklyReportByKey(req.params.weekKey);
+  const doc = await weeklyReportService.getWeeklyReportByKey(req.params.weekKey, {
+    site: req.query.site || '',
+  });
   res.json({ success: true, data: doc });
 });
 
 const generateWeeklyReport = asyncHandler(async (req, res) => {
   const target = req.body?.weekKey || req.body?.date || new Date();
-  const doc = await weeklyReportService.computeAndSaveWeeklyReport(target);
+  const site = req.body?.site || '';
+  const doc = await weeklyReportService.computeAndSaveWeeklyReport(target, {
+    site,
+    persist: !site,
+  });
   res.json({ success: true, data: doc });
 });
 
 const exportWeeklyReport = asyncHandler(async (req, res) => {
-  const file = await exportService.exportWeeklyReportExcel({ weekKey: req.params.weekKey });
+  const file = await exportService.exportWeeklyReportExcel({
+    weekKey: req.params.weekKey,
+    site: req.query.site || '',
+  });
   res.setHeader('Content-Type', file.contentType);
   res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
   res.send(file.buffer);

@@ -38,6 +38,8 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
     type: 'All Games',
     accountType: 'User',
     site: '',
+    isDirectDeposit: false,
+    deposit: '',
     totalCredit: '',
     availablePoints: '',
     ourSharePercentage: 100,
@@ -142,6 +144,8 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
         type: initialRecord.type || typeOptions[0]?.label || 'All Games',
         accountType: initialRecord.accountType || accountTypeOptions[0]?.label || 'User',
         site: initialRecord.site || siteOptions[0]?.label || '',
+        isDirectDeposit: Boolean(initialRecord.isDirectDeposit),
+        deposit: String(initialRecord.deposit ?? 0),
         totalCredit: String(initialRecord.totalCredit ?? 0),
         availablePoints: String(initialRecord.availablePoints ?? 0),
         ourSharePercentage: initialRecord.ourSharePercentage ?? 100,
@@ -159,6 +163,8 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
         type: typeOptions[0]?.label || 'All Games',
         accountType: accountTypeOptions[0]?.label || 'User',
         site: siteOptions[0]?.label || '',
+        isDirectDeposit: false,
+        deposit: '',
         totalCredit: '',
         availablePoints: '',
         ourSharePercentage: 100,
@@ -202,6 +208,8 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
             ...prev,
             accountType: existing.accountType || prev.accountType,
             site: existing.site || prev.site,
+            isDirectDeposit: Boolean(existing.isDirectDeposit),
+            deposit: String(existing.deposit ?? 0),
             totalCredit: String(existing.totalCredit ?? 0),
             availablePoints: String(existing.availablePoints ?? 0),
             ourSharePercentage: existing.ourSharePercentage ?? prev.ourSharePercentage,
@@ -236,16 +244,25 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialRecord, existingRecord, partnersList, form.site]);
 
-  const effectiveCredit =
-    form.totalCredit === ''
-      ? addTokensInput === ''
-        ? ''
-        : Math.max(0, Number(addTokensInput || 0))
-      : Number(form.totalCredit || 0) + Math.max(0, Number(addTokensInput || 0));
+  const effectiveCredit = form.isDirectDeposit
+    ? 0
+    : form.totalCredit === ''
+    ? addTokensInput === ''
+      ? ''
+      : Math.max(0, Number(addTokensInput || 0))
+    : Number(form.totalCredit || 0) + Math.max(0, Number(addTokensInput || 0));
+
+  const effectiveDeposit = form.isDirectDeposit
+    ? (form.deposit === '' ? 0 : Number(form.deposit || 0)) + Math.max(0, Number(addTokensInput || 0))
+    : Number(form.deposit || 0);
 
   const effectiveAvail =
     form.availablePoints === ''
-      ? effectiveCredit === ''
+      ? form.isDirectDeposit
+        ? form.deposit === ''
+          ? ''
+          : Number(effectiveDeposit)
+        : effectiveCredit === ''
         ? ''
         : Number(effectiveCredit)
       : Number(form.availablePoints || 0) +
@@ -258,7 +275,7 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
     const totalPartnerPct = form.partnerSplits.reduce((s, p) => s + Number(p.sharePercentage || 0), 0);
 
     if (
-      effectiveCredit === '' ||
+      (!form.isDirectDeposit && effectiveCredit === '') ||
       effectiveAvail === '' ||
       !Number.isFinite(credit) ||
       !Number.isFinite(avail) ||
@@ -271,8 +288,10 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
     const timer = setTimeout(async () => {
       try {
         const res = await api.post('/records/calculate', {
+          isDirectDeposit: Boolean(form.isDirectDeposit),
           totalCredit: credit,
           availablePoints: avail,
+          deposit: effectiveDeposit,
           ourSharePercentage: Number(form.ourSharePercentage || 100),
           partnerSplits: form.partnerSplits
             .filter((p) => p.partnerId)
@@ -431,20 +450,28 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
   const totalPartnerPct = Number(
     form.partnerSplits.reduce((s, p) => s + Number(p.sharePercentage || 0), 0).toFixed(2)
   );
+  const isMasterAccount = String(form.accountType || '').trim().toLowerCase() === 'master';
   const partnerSplitMismatch =
-    form.partnerSplits.length > 0 && Math.abs(totalPartnerPct - 100) >= 0.01;
+    form.partnerSplits.length > 0 &&
+    (isMasterAccount ? totalPartnerPct > 100.01 : Math.abs(totalPartnerPct - 100) >= 0.01);
 
   const activeRecord = initialRecord?._id ? initialRecord : existingRecord;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (partnerSplitMismatch) {
-      toast.error(`Partner splits must equal 100% (currently ${totalPartnerPct}%).`);
+      toast.error(
+        isMasterAccount
+          ? `Partner splits cannot exceed 100% (currently ${totalPartnerPct}%).`
+          : `Partner splits must equal 100% (currently ${totalPartnerPct}%).`
+      );
       return;
     }
 
-    const creditVal = Number(effectiveCredit || 0);
-    const availVal = effectiveAvail === '' ? creditVal : Number(effectiveAvail);
+    const creditVal = form.isDirectDeposit ? 0 : Number(effectiveCredit || 0);
+    const depositVal = form.isDirectDeposit ? Number(effectiveDeposit || 0) : Number(form.deposit || 0);
+    const availVal =
+      effectiveAvail === '' ? (form.isDirectDeposit ? depositVal : creditVal) : Number(effectiveAvail);
     const plDiff = availVal - creditVal;
     const autoRemark = Math.abs(plDiff) < 0.01 ? 'SETTLE' : 'PENDING';
 
@@ -457,7 +484,9 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
         type: form.type || 'All Games',
         accountType: form.accountType || 'User',
         site: form.site,
+        isDirectDeposit: Boolean(form.isDirectDeposit),
         totalCredit: creditVal,
+        deposit: depositVal,
         availablePoints: availVal,
         ourSharePercentage: Number(form.ourSharePercentage || 100),
         partnerSplits: form.partnerSplits
@@ -587,63 +616,136 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
           </div>
         </div>
 
-        {/* Row 2: Tokens Given (CR) & Current Points (pts) */}
+        {/* Direct Deposit (No Credit) Toggle */}
+        <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#F0FFF0]/70 dark:bg-[#142D20] border border-[#8FBC8F]/45 text-xs font-semibold text-[#2E8B57] dark:text-[#8FBC8F] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(form.isDirectDeposit)}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setForm((prev) => ({
+                ...prev,
+                isDirectDeposit: checked,
+                totalCredit: checked ? '0' : prev.totalCredit === '0' ? '' : prev.totalCredit,
+                deposit: checked ? prev.deposit || prev.availablePoints || '' : prev.deposit,
+                ...(!checked && !ptsManuallyEdited && !activeRecord
+                  ? { availablePoints: prev.totalCredit }
+                  : {}),
+              }));
+            }}
+            className="rounded border-slate-300 text-[#3CB371]"
+          />
+          Direct Deposit (Client deposited cash directly — No Credit given)
+        </label>
+
+        {/* Row 2: Tokens Given (CR) OR Direct Deposit + Current Points (pts) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-semibold mb-1">Tokens Given (CR) *</label>
-            <input
-              type="text"
-              inputMode="decimal"
-              required
-              value={form.totalCredit}
-              onChange={(e) => {
-                const nextCr = sanitizeNumberInput(e.target.value);
-                setForm((prev) => ({
-                  ...prev,
-                  totalCredit: nextCr,
-                  ...(!ptsManuallyEdited && !activeRecord ? { availablePoints: nextCr } : {}),
-                }));
-              }}
-              placeholder="e.g., 500000"
-              className="w-full px-3 py-2 text-sm font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            />
-            {activeRecord && (
-              <div className="mt-1.5 flex items-center gap-1.5">
-                <span className="text-[11px] text-slate-500 flex items-center gap-0.5">
-                  <Plus className="w-3 h-3 text-[#2E8B57]" /> Add tokens:
-                </span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={addTokensInput}
-                  onChange={(e) =>
-                    setAddTokensInput(sanitizeNumberInput(e.target.value, { allowNegative: false }))
-                  }
-                  placeholder="0"
-                  className="w-28 px-2 py-1 text-xs font-mono rounded-lg border border-[#8FBC8F] bg-[#F0FFF0]/60 dark:bg-[#142D20]"
-                />
-                {Number(addTokensInput || 0) > 0 && (
-                  <span className="text-[11px] font-semibold text-[#2E8B57]">
-                    New CR: {formatNumber(effectiveCredit || 0, settings)}
-                  </span>
-                )}
+          {form.isDirectDeposit ? (
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold">Direct Deposit Money *</label>
+                <span className="text-[11px] font-mono text-slate-400">CR: 0 (No Credit)</span>
               </div>
-            )}
-          </div>
+              <input
+                type="text"
+                inputMode="decimal"
+                required
+                value={form.deposit}
+                onChange={(e) => {
+                  const nextDep = sanitizeNumberInput(e.target.value, { allowNegative: false });
+                  setForm((prev) => ({
+                    ...prev,
+                    totalCredit: '0',
+                    deposit: nextDep,
+                    ...(!ptsManuallyEdited && !activeRecord ? { availablePoints: nextDep } : {}),
+                  }));
+                }}
+                placeholder="e.g., 100000"
+                className="w-full px-3 py-2 text-sm font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              />
+              {activeRecord && (
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <span className="text-[11px] text-slate-500 flex items-center gap-0.5">
+                    <Plus className="w-3 h-3 text-[#2E8B57]" /> Add deposit:
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={addTokensInput}
+                    onChange={(e) =>
+                      setAddTokensInput(sanitizeNumberInput(e.target.value, { allowNegative: false }))
+                    }
+                    placeholder="0"
+                    className="w-28 px-2 py-1 text-xs font-mono rounded-lg border border-[#8FBC8F] bg-[#F0FFF0]/60 dark:bg-[#142D20]"
+                  />
+                  {Number(addTokensInput || 0) > 0 && (
+                    <span className="text-[11px] font-semibold text-[#2E8B57]">
+                      New Deposit: {formatNumber(effectiveDeposit || 0, settings)}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-semibold mb-1">Tokens Given (CR) *</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                required
+                value={form.totalCredit}
+                onChange={(e) => {
+                  const nextCr = sanitizeNumberInput(e.target.value);
+                  setForm((prev) => ({
+                    ...prev,
+                    totalCredit: nextCr,
+                    ...(!ptsManuallyEdited && !activeRecord ? { availablePoints: nextCr } : {}),
+                  }));
+                }}
+                placeholder="e.g., 500000"
+                className="w-full px-3 py-2 text-sm font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              />
+              {activeRecord && (
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <span className="text-[11px] text-slate-500 flex items-center gap-0.5">
+                    <Plus className="w-3 h-3 text-[#2E8B57]" /> Add tokens:
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={addTokensInput}
+                    onChange={(e) =>
+                      setAddTokensInput(sanitizeNumberInput(e.target.value, { allowNegative: false }))
+                    }
+                    placeholder="0"
+                    className="w-28 px-2 py-1 text-xs font-mono rounded-lg border border-[#8FBC8F] bg-[#F0FFF0]/60 dark:bg-[#142D20]"
+                  />
+                  {Number(addTokensInput || 0) > 0 && (
+                    <span className="text-[11px] font-semibold text-[#2E8B57]">
+                      New CR: {formatNumber(effectiveCredit || 0, settings)}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="text-xs font-semibold">Current Points in ID (pts) *</label>
-              {form.totalCredit !== '' && (
+              {(form.isDirectDeposit ? form.deposit !== '' : form.totalCredit !== '') && (
                 <button
                   type="button"
                   onClick={() => {
                     setPtsManuallyEdited(false);
                     setAddTokensInput('');
-                    setForm((prev) => ({ ...prev, availablePoints: prev.totalCredit }));
+                    setForm((prev) => ({
+                      ...prev,
+                      availablePoints: prev.isDirectDeposit ? prev.deposit : prev.totalCredit,
+                    }));
                   }}
                   className="text-[11px] text-[#2E8B57] hover:underline font-semibold"
                 >
-                  Same as CR
+                  {form.isDirectDeposit ? 'Same as Deposit' : 'Same as CR'}
                 </button>
               )}
             </div>
@@ -660,7 +762,9 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
               className="w-full px-3 py-2 text-sm font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             />
             <div className="text-[10px] text-slate-400 mt-1">
-              Starts equal to CR (0 P/L). Update to 550000 if won or 450000 if lost.
+              {form.isDirectDeposit
+                ? 'Current points remaining in ID (0 = lost deposit; > 0 = Dena to client).'
+                : 'Starts equal to CR (0 P/L). Update to 550000 if won or 450000 if lost.'}
             </div>
           </div>
         </div>
@@ -671,6 +775,11 @@ export default function RecordFormModal({ open, onClose, initialRecord, onSaved 
             <span className="text-xs font-bold text-[#2E8B57] dark:text-[#8FBC8F]">
               Partner Splits ({form.partnerSplits.length}) — Total{' '}
               <span className={partnerSplitMismatch ? 'text-rose-600' : ''}>{totalPartnerPct}%</span>
+              {isMasterAccount && (
+                <span className="text-[10px] font-normal text-slate-500 ml-1.5">
+                  (Optional for Master — up to 100%)
+                </span>
+              )}
             </span>
             <div className="flex items-center gap-2">
               {form.partnerSplits.length > 1 && (

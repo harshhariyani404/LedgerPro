@@ -29,6 +29,7 @@ import RecordFormModal from '../components/records/RecordFormModal';
 import ImportRecordsModal from '../components/records/ImportRecordsModal';
 import SettlementActionModal from '../components/settlements/SettlementActionModal';
 import PayoutSummaryDisplay from '../components/settlements/PayoutSummaryDisplay';
+import PeriodFilterBar from '../components/common/PeriodFilterBar';
 
 const ALL_COLUMNS = [
   { key: 'username', label: 'User Name', defaultOn: true },
@@ -63,6 +64,7 @@ export default function RecordsPage({ initialSearch = '' }) {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [colMenuOpen, setColMenuOpen] = useState(false);
 
+  const [periodMode, setPeriodMode] = useState('all');
   const [filters, setFilters] = useState({
     search: initialSearch || '',
     startDate: '',
@@ -163,6 +165,7 @@ export default function RecordsPage({ initialSearch = '' }) {
   };
 
   const resetFilters = () => {
+    setPeriodMode('all');
     setFilters({
       search: '',
       startDate: '',
@@ -245,23 +248,17 @@ export default function RecordsPage({ initialSearch = '' }) {
               />
             </div>
 
-            <input
-              type="date"
-              value={filters.startDate}
-              onChange={(e) => {
-                setFilters((f) => ({ ...f, startDate: e.target.value }));
+            <PeriodFilterBar
+              periodMode={periodMode}
+              startDate={filters.startDate}
+              endDate={filters.endDate}
+              site={filters.site}
+              showSite
+              onChange={({ periodMode: nextMode, startDate, endDate, site }) => {
+                setPeriodMode(nextMode);
+                setFilters((f) => ({ ...f, startDate, endDate, site }));
                 setPage(1);
               }}
-              className="px-2.5 py-1.5 text-xs rounded-xl border border-[#8FBC8F]/45 dark:border-[#244634] bg-[#F0FFF0]/50 dark:bg-[#091510]"
-            />
-            <input
-              type="date"
-              value={filters.endDate}
-              onChange={(e) => {
-                setFilters((f) => ({ ...f, endDate: e.target.value }));
-                setPage(1);
-              }}
-              className="px-2.5 py-1.5 text-xs rounded-xl border border-[#8FBC8F]/45 dark:border-[#244634] bg-[#F0FFF0]/50 dark:bg-[#091510]"
             />
 
             <button
@@ -606,7 +603,12 @@ export default function RecordsPage({ initialSearch = '' }) {
                     )}
                     {isColVisible('totalCredit') && (
                       <td className="px-3.5 py-3 whitespace-nowrap text-right tabular-nums">
-                        {formatNumber(r.totalCredit, settings)}
+                        <div>{formatNumber(r.totalCredit, settings)}</div>
+                        {r.isDirectDeposit && (
+                          <div className="text-[10px] font-semibold text-[#2E8B57]">
+                            Direct Dep: {formatNumber(r.deposit || 0, settings)}
+                          </div>
+                        )}
                       </td>
                     )}
                     {isColVisible('availablePoints') && (

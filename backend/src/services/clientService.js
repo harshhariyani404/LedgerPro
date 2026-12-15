@@ -21,6 +21,84 @@ function escapeRegex(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function summarizeClientSettledAndOverall({ records = [], settlements = [], convention, site = '' }) {
+  const validRecords = [];
+  for (const r of records) {
+    if (!r || r.isDeleted) continue;
+    if (site && r.site !== site) continue;
+    validRecords.push(r);
+  }
+
+  // Track records that have explicit Settlement rows so Record.settledAmount is not double-counted
+  const settlementRecordIds = new Set();
+  let histSettledTotal = 0;
+  let histSettledToUser = 0;
+  let histSettledFromUser = 0;
+
+  for (const s of settlements) {
+    if (!s || s.newStatus === 'CANCELLED') continue;
+    if (s.record && s.record.isDeleted) continue;
+    if (site && s.record?.site !== site) continue;
+
+    const recId = s.record?._id ? String(s.record._id) : s.record ? String(s.record) : '';
+    if (recId) settlementRecordIds.add(recId);
+
+    const amt =
+      Number(s.paymentAmount || 0) > 0
+        ? Number(s.paymentAmount)
+        : Number(s.settledAmount || 0);
+    if (amt <= 0) continue;
+
+    histSettledTotal += amt;
+    if (s.direction === 'PAY_TO_CLIENT') {
+      histSettledToUser += amt;
+    } else if (s.direction === 'TAKE_FROM_CLIENT') {
+      histSettledFromUser += amt;
+    }
+  }
+
+  const payTake = summarizeClientPayTake(validRecords, convention);
+
+  // Include settledAmount from directly-settled records that have no Settlement history rows
+  let recordOnlySettledTotal = 0;
+  let recordOnlySettledToUser = 0;
+  let recordOnlySettledFromUser = 0;
+
+  for (const r of validRecords) {
+    if (r.settlementStatus === 'CANCELLED') continue;
+    const rid = r._id ? String(r._id) : '';
+    if (rid && settlementRecordIds.has(rid)) continue;
+    const settledAbs = Math.abs(Number(r.settledAmount || 0));
+    if (settledAbs <= 0.0001) continue;
+    recordOnlySettledTotal += settledAbs;
+    const baseDir = computeAmountPayTake(r.ourShareAmount, convention, 'PENDING').direction;
+    if (baseDir === 'PAY_TO_CLIENT') recordOnlySettledToUser += settledAbs;
+    else if (baseDir === 'TAKE_FROM_CLIENT') recordOnlySettledFromUser += settledAbs;
+  }
+
+  const totalSettledAmount = Number((histSettledTotal + recordOnlySettledTotal).toFixed(2));
+  const settledToUser = Number((histSettledToUser + recordOnlySettledToUser).toFixed(2));
+  const settledFromUser = Number((histSettledFromUser + recordOnlySettledFromUser).toFixed(2));
+
+  const totalPlusAmount = Number((settledToUser + Number(payTake.toPayClient || 0)).toFixed(2));
+  const totalMinusAmount = Number((settledFromUser + Number(payTake.toTakeFromClient || 0)).toFixed(2));
+  const overallNetAmount = Number((totalPlusAmount - totalMinusAmount).toFixed(2));
+  const overallStatus =
+    Math.abs(overallNetAmount) < 0.0001 ? 'EVEN' : overallNetAmount > 0 ? 'PLUS' : 'MINUS';
+
+  return {
+    ...payTake,
+    totalSettledAmount,
+    settledToUser,
+    settledFromUser,
+    totalPlusAmount,
+    totalMinusAmount,
+    overallNetAmount,
+    overallAbsAmount: Number(Math.abs(overallNetAmount).toFixed(2)),
+    overallStatus,
+  };
+}
+
 function summarizeClientPayTake(records, convention) {
   let toPayClient = 0;
   let toTakeFromClient = 0;
@@ -124,7 +202,7 @@ function summarizeClientPartnerPayTake(records, convention) {
   });
 }
 
-async function resolveClientPartners({ partnerId, partnerSharePercentage, partners }) {
+async function resolveClientPartners({ partnerId, partnerSharePercentage, partners, allowPartialSplit = false }) {
   const normalizedInput = [];
 
   if (Array.isArray(partners) && partners.length > 0) {
@@ -177,11 +255,20 @@ async function resolveClientPartners({ partnerId, partnerSharePercentage, partne
     });
   }
 
-  if (resolved.length > 0 && Math.abs(totalPct - 100) >= 0.01) {
-    throw new AppError(
-      `Combined partner share percentages must equal 100% (currently ${Number(totalPct.toFixed(2))}%).`,
-      400
-    );
+  if (resolved.length > 0) {
+    if (allowPartialSplit) {
+      if (totalPct > 100.01) {
+        throw new AppError(
+          `Combined partner share percentages cannot exceed 100% (currently ${Number(totalPct.toFixed(2))}%).`,
+          400
+        );
+      }
+    } else if (Math.abs(totalPct - 100) >= 0.01) {
+      throw new AppError(
+        `Combined partner share percentages must equal 100% (currently ${Number(totalPct.toFixed(2))}%).`,
+        400
+      );
+    }
   }
 
   return {
@@ -262,7 +349,36 @@ function normalizeClientPartnersOutput(clientDoc) {
   return [];
 }
 
-async function listClients({ search = '', status = 'non_archived', page = 1, limit = 50 } = {}) {
+function buildOptionalDateRange(field, startDate, endDate) {
+  if (!startDate && !endDate) return null;
+  const range = {};
+  if (startDate) {
+    const s = new Date(startDate);
+    if (!Number.isNaN(s.getTime())) {
+      s.setHours(0, 0, 0, 0);
+      range.$gte = s;
+    }
+  }
+  if (endDate) {
+    const e = new Date(endDate);
+    if (!Number.isNaN(e.getTime())) {
+      e.setHours(23, 59, 59, 999);
+      range.$lte = e;
+    }
+  }
+  return Object.keys(range).length > 0 ? { [field]: range } : null;
+}
+
+async function listClients({
+  search = '',
+  status = 'non_archived',
+  overallStatus = '',
+  startDate = '',
+  endDate = '',
+  site = '',
+  page = 1,
+  limit = 50,
+} = {}) {
   const query = { isDeleted: false };
   if (status === 'non_archived') {
     query.status = { $in: ['active', 'inactive'] };
@@ -274,19 +390,24 @@ async function listClients({ search = '', status = 'non_archived', page = 1, lim
     query.$or = [{ clientName: rx }, { username: rx }, { defaultSite: rx }];
   }
 
+  const normalizedOverallFilter = ['PLUS', 'MINUS', 'EVEN'].includes(String(overallStatus || '').toUpperCase())
+    ? String(overallStatus).toUpperCase()
+    : '';
   const safePage = Math.max(1, Number(page) || 1);
   const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
   const skip = (safePage - 1) * safeLimit;
 
-  const [settings, clients, total, statusAgg] = await Promise.all([
+  let clientQuery = Client.find(query)
+    .populate('partner', 'partnerName username')
+    .populate('partners.partner', 'partnerName username')
+    .sort({ clientName: 1 });
+  if (!normalizedOverallFilter) {
+    clientQuery = clientQuery.skip(skip).limit(safeLimit);
+  }
+
+  const [settings, clients, rawTotal, statusAgg] = await Promise.all([
     getOrCreateSettings(),
-    Client.find(query)
-      .populate('partner', 'partnerName username')
-      .populate('partners.partner', 'partnerName username')
-      .sort({ clientName: 1 })
-      .skip(skip)
-      .limit(safeLimit)
-      .lean(),
+    clientQuery.lean(),
     Client.countDocuments(query),
     Client.aggregate([
       { $match: { isDeleted: false } },
@@ -303,10 +424,18 @@ async function listClients({ search = '', status = 'non_archived', page = 1, lim
 
   const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
   const clientIds = clients.map((c) => c._id);
+  const recDateFilter = buildOptionalDateRange('startDate', startDate, endDate);
+  const setDateFilter = buildOptionalDateRange('settlementDate', startDate, endDate);
+  const recMatch = {
+    isDeleted: false,
+    client: { $in: clientIds },
+    ...(recDateFilter || {}),
+    ...(site ? { site } : {}),
+  };
 
-  const [stats, unsettledRecords] = await Promise.all([
+  const [stats, clientRecords, clientSettlements] = await Promise.all([
     Record.aggregate([
-      { $match: { isDeleted: false, client: { $in: clientIds } } },
+      { $match: recMatch },
       {
         $group: {
           _id: '$client',
@@ -337,25 +466,45 @@ async function listClients({ search = '', status = 'non_archived', page = 1, lim
       },
     ]),
     Record.find({
-      isDeleted: false,
-      client: { $in: clientIds },
-      settlementStatus: { $in: ['PENDING', 'HOLD'] },
+      ...recMatch,
+      settlementStatus: { $ne: 'CANCELLED' },
     })
-      .select('client ourShareAmount settledAmount settlementStatus')
+      .select('client site ourShareAmount settledAmount settlementStatus isDeleted')
+      .lean(),
+    Settlement.find({
+      client: { $in: clientIds },
+      newStatus: { $ne: 'CANCELLED' },
+      ...(setDateFilter || {}),
+    })
+      .populate('record', 'site isDeleted')
+      .select('client record direction settledAmount paymentAmount newStatus settlementDate')
       .lean(),
   ]);
 
   const statsMap = new Map(stats.map((s) => [String(s._id), s]));
   const recordsByClient = new Map();
-  for (const r of unsettledRecords) {
+  for (const r of clientRecords) {
     const key = String(r.client);
     if (!recordsByClient.has(key)) recordsByClient.set(key, []);
     recordsByClient.get(key).push(r);
   }
+  const settlementsByClient = new Map();
+  for (const s of clientSettlements) {
+    if (!s.client) continue;
+    const key = String(s.client);
+    if (!settlementsByClient.has(key)) settlementsByClient.set(key, []);
+    settlementsByClient.get(key).push(s);
+  }
 
-  const items = clients.map((c) => {
-    const pt = summarizeClientPayTake(recordsByClient.get(String(c._id)) || [], convention);
-    const st = statsMap.get(String(c._id)) || {
+  let items = clients.map((c) => {
+    const key = String(c._id);
+    const overall = summarizeClientSettledAndOverall({
+      records: recordsByClient.get(key) || [],
+      settlements: settlementsByClient.get(key) || [],
+      convention,
+      site,
+    });
+    const st = statsMap.get(key) || {
       totalRecords: 0,
       totalCredit: 0,
       totalAvailablePoints: 0,
@@ -370,13 +519,20 @@ async function listClients({ search = '', status = 'non_archived', page = 1, lim
       attachedPartners: normalizeClientPartnersOutput(c),
       stats: {
         ...st,
-        ...pt,
+        ...overall,
       },
     };
   });
 
+  if (normalizedOverallFilter) {
+    items = items.filter((item) => item.stats?.overallStatus === normalizedOverallFilter);
+  }
+
+  const total = normalizedOverallFilter ? items.length : rawTotal;
+  const pagedItems = normalizedOverallFilter ? items.slice(skip, skip + safeLimit) : items;
+
   return {
-    items,
+    items: pagedItems,
     counts,
     pagination: {
       page: safePage,
@@ -404,7 +560,7 @@ async function listAllActiveClientsForSelect({ includeInactive = false } = {}) {
   }));
 }
 
-async function getClientById(id) {
+async function getClientById(id, { startDate = '', endDate = '', site = '' } = {}) {
   if (!mongoose.isValidObjectId(id)) {
     throw new AppError('Invalid client ID.', 400);
   }
@@ -420,10 +576,30 @@ async function getClientById(id) {
   }
 
   const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
+  const recDateFilter = buildOptionalDateRange('startDate', startDate, endDate);
+  const setDateFilter = buildOptionalDateRange('settlementDate', startDate, endDate);
+  const bonusDateFilter = buildOptionalDateRange('bonusDate', startDate, endDate);
+
+  const recordFilterObj = {
+    isDeleted: false,
+    client: new mongoose.Types.ObjectId(id),
+    ...(recDateFilter || {}),
+    ...(site ? { site } : {}),
+  };
+  const settlementFilterObj = {
+    client: id,
+    ...(setDateFilter || {}),
+  };
+  const bonusFilterObj = {
+    isDeleted: false,
+    client: id,
+    ...(bonusDateFilter || {}),
+    ...(site ? { site } : {}),
+  };
 
   const [totalsAgg, records, settlements, activityLogs, bonuses] = await Promise.all([
     Record.aggregate([
-      { $match: { isDeleted: false, client: new mongoose.Types.ObjectId(id) } },
+      { $match: recordFilterObj },
       {
         $group: {
           _id: null,
@@ -460,15 +636,20 @@ async function getClientById(id) {
         },
       },
     ]),
-    Record.find({ isDeleted: false, client: id })
+    Record.find({
+      isDeleted: false,
+      client: id,
+      ...(recDateFilter || {}),
+      ...(site ? { site } : {}),
+    })
       .populate('partner', 'partnerName')
       .sort({ startDate: -1 })
       .limit(100)
       .lean(),
-    Settlement.find({ client: id })
+    Settlement.find(settlementFilterObj)
       .populate(
         'record',
-        'startDate site ourShareAmount partnerSplits partner partnerNameSnapshot partnerSharePercentage partnerShareAmount'
+        'startDate site isDeleted ourShareAmount partnerSplits partner partnerNameSnapshot partnerSharePercentage partnerShareAmount'
       )
       .sort({ settlementDate: -1, createdAt: -1 })
       .limit(100)
@@ -477,13 +658,24 @@ async function getClientById(id) {
       .sort({ createdAt: -1 })
       .limit(100)
       .lean(),
-    Bonus.find({ isDeleted: false, client: id })
+    Bonus.find(bonusFilterObj)
       .sort({ bonusDate: -1, createdAt: -1 })
       .limit(100)
       .lean(),
   ]);
 
-  const payTake = summarizeClientPayTake(records, convention);
+  const filteredSettlements = settlements.filter((s) => {
+    if (s.record && s.record.isDeleted) return false;
+    if (site && s.record?.site !== site) return false;
+    return true;
+  });
+
+  const overallSummary = summarizeClientSettledAndOverall({
+    records,
+    settlements: filteredSettlements,
+    convention,
+    site,
+  });
   const partnerBreakdown = summarizeClientPartnerPayTake(records, convention);
   const enrichedRecords = records.map((r) => {
     const pt = computeRecordPayTake(r, convention);
@@ -510,7 +702,7 @@ async function getClientById(id) {
   const remainingFinalPointsTotal = Number(
     enrichedRecords.reduce((sum, r) => sum + Number(r.remainingFinalPoints || 0), 0).toFixed(2)
   );
-  const settlementHistory = settlements.map((h) => {
+  const settlementHistory = filteredSettlements.map((h) => {
     const txAmount =
       h.newStatus === 'CANCELLED'
         ? 0
@@ -566,22 +758,13 @@ async function getClientById(id) {
     };
   });
 
-  // Merge historical settlements into totals and partnerBreakdown so running 1-row-per-user settlements stay reflected
-  let histSettledTotal = 0;
-  let histSettledToUser = 0;
-  let histSettledFromUser = 0;
+  // Merge historical settlements into partnerBreakdown so running 1-row-per-user settlements stay reflected
   const histPartnerMap = new Map();
 
   for (const h of settlementHistory) {
     if (h.newStatus === 'CANCELLED') continue;
     const amt = Number(h.transactionAmount || 0);
     if (amt <= 0) continue;
-    histSettledTotal += amt;
-    if (h.payoutSummary?.direction === 'PAY_TO_CLIENT') {
-      histSettledToUser += amt;
-    } else if (h.payoutSummary?.direction === 'TAKE_FROM_CLIENT') {
-      histSettledFromUser += amt;
-    }
     for (const pp of h.payoutSummary?.partnerPayouts || []) {
       const pid = pp.partnerId ? String(pp.partnerId) : '';
       if (!pid) continue;
@@ -721,10 +904,7 @@ async function getClientById(id) {
     },
     totals: {
       ...baseTotals,
-      ...payTake,
-      totalSettledAmount: Number(Math.max(baseTotals.totalSettledAmount || 0, histSettledTotal).toFixed(2)),
-      settledToUser: Number(Math.max(payTake.settledToUser || 0, histSettledToUser).toFixed(2)),
-      settledFromUser: Number(Math.max(payTake.settledFromUser || 0, histSettledFromUser).toFixed(2)),
+      ...overallSummary,
       remainingFinalPoints: remainingFinalPointsTotal,
     },
     partnerBreakdown: Array.from(mergedPartnerMap.values()),
@@ -737,7 +917,8 @@ async function getClientById(id) {
 
 async function createClient(payload) {
   const { partnerId, partnerSharePercentage, partners, ...rest } = payload;
-  const resolved = await resolveClientPartners({ partnerId, partnerSharePercentage, partners });
+  const allowPartialSplit = String(rest.defaultAccountType || '').trim().toLowerCase() === 'master';
+  const resolved = await resolveClientPartners({ partnerId, partnerSharePercentage, partners, allowPartialSplit });
   const now = new Date();
   const initialPartnerSnaps = resolved.partnerSnapshots || [];
 
@@ -780,7 +961,9 @@ async function updateClient(id, payload) {
   const previousValues = client.toObject();
   const prevPartnerSnaps = await resolvePartnerSnapshotsFromDoc(previousValues);
   const { partnerId, partnerSharePercentage, partners, ...rest } = payload;
-  const resolved = await resolveClientPartners({ partnerId, partnerSharePercentage, partners });
+  const nextAccountType = rest.defaultAccountType !== undefined ? rest.defaultAccountType : previousValues.defaultAccountType;
+  const allowPartialSplit = String(nextAccountType || '').trim().toLowerCase() === 'master';
+  const resolved = await resolveClientPartners({ partnerId, partnerSharePercentage, partners, allowPartialSplit });
   const newPartnerSnaps = resolved.partnerSnapshots || [];
 
   const partnersChanged = !arePartnerSnapshotsEqual(prevPartnerSnaps, newPartnerSnaps);

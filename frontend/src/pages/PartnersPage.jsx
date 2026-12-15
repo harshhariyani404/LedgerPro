@@ -20,6 +20,7 @@ import EmptyState from '../components/common/EmptyState';
 import ConfirmDialog from '../components/common/ConfirmDialog';
 import PartnerFormModal from '../components/partners/PartnerFormModal';
 import PartnerDetailDrawer from '../components/partners/PartnerDetailDrawer';
+import PeriodFilterBar from '../components/common/PeriodFilterBar';
 
 export default function PartnersPage() {
   const { settings } = useSettings();
@@ -29,6 +30,12 @@ export default function PartnersPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('active');
+  const [periodFilter, setPeriodFilter] = useState({
+    periodMode: 'all',
+    startDate: '',
+    endDate: '',
+    site: '',
+  });
   const [formOpen, setFormOpen] = useState(false);
   const [editingPartner, setEditingPartner] = useState(null);
   const [viewPartnerId, setViewPartnerId] = useState(null);
@@ -39,7 +46,14 @@ export default function PartnersPage() {
     setLoading(true);
     try {
       const res = await api.get('/partners', {
-        params: { search: search.trim(), status: statusFilter, limit: 100 },
+        params: {
+          search: search.trim(),
+          status: statusFilter,
+          ...(periodFilter.startDate ? { startDate: periodFilter.startDate } : {}),
+          ...(periodFilter.endDate ? { endDate: periodFilter.endDate } : {}),
+          ...(periodFilter.site ? { site: periodFilter.site } : {}),
+          limit: 100,
+        },
       });
       setPartners(res.data?.data?.items || []);
     } catch (err) {
@@ -47,7 +61,7 @@ export default function PartnersPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, statusFilter, toast]);
+  }, [search, statusFilter, periodFilter, toast]);
 
   useEffect(() => {
     const timer = setTimeout(fetchPartners, 200);
@@ -81,7 +95,13 @@ export default function PartnersPage() {
     try {
       await downloadAuthenticatedFile(
         '/partners/export',
-        { search: search.trim(), status: statusFilter },
+        {
+          search: search.trim(),
+          status: statusFilter,
+          ...(periodFilter.startDate ? { startDate: periodFilter.startDate } : {}),
+          ...(periodFilter.endDate ? { endDate: periodFilter.endDate } : {}),
+          ...(periodFilter.site ? { site: periodFilter.site } : {}),
+        },
         'partners-ledger-report.xlsx'
       );
       toast.success('Partners ledger report exported.');
@@ -94,7 +114,11 @@ export default function PartnersPage() {
     try {
       await downloadAuthenticatedFile(
         `/partners/${partner._id}/export`,
-        {},
+        {
+          ...(periodFilter.startDate ? { startDate: periodFilter.startDate } : {}),
+          ...(periodFilter.endDate ? { endDate: periodFilter.endDate } : {}),
+          ...(periodFilter.site ? { site: periodFilter.site } : {}),
+        },
         `${partner.partnerName || partner.username || 'partner'}-ledger.xlsx`
       );
       toast.success(`Exported ledger for "${partner.partnerName}".`);
@@ -135,49 +159,61 @@ export default function PartnersPage() {
       </div>
 
       {/* Toolbar */}
-      <div className="bg-white dark:bg-[#0F2419] rounded-2xl border border-[#8FBC8F]/35 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3 flex-1">
-          <div className="relative min-w-[220px] flex-1 max-w-sm">
-            <Search className="w-4 h-4 text-[#2E8B57]/70 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search partner name, code, phone..."
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-[#8FBC8F]/45 bg-[#F0FFF0]/50 dark:bg-[#091510]"
-            />
+      <div className="bg-white dark:bg-[#0F2419] rounded-2xl border border-[#8FBC8F]/35 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 flex-1">
+            <div className="relative min-w-[220px] flex-1 max-w-sm">
+              <Search className="w-4 h-4 text-[#2E8B57]/70 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search partner name, code, phone..."
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-[#8FBC8F]/45 bg-[#F0FFF0]/50 dark:bg-[#091510]"
+              />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 py-2 text-xs rounded-xl border border-[#8FBC8F]/45 bg-[#F0FFF0]/50 dark:bg-[#091510]"
+            >
+              <option value="active">Active Partners</option>
+              <option value="archived">Archived Partners</option>
+              <option value="all">All Partners</option>
+            </select>
           </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 text-xs rounded-xl border border-[#8FBC8F]/45 bg-[#F0FFF0]/50 dark:bg-[#091510]"
-          >
-            <option value="active">Active Partners</option>
-            <option value="archived">Archived Partners</option>
-            <option value="all">All Partners</option>
-          </select>
-        </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportAllPartners}
-            className="px-3.5 py-2 rounded-xl border border-[#8FBC8F] bg-[#F0FFF0] hover:bg-[#E2F8E2] text-[#2E8B57] dark:bg-[#173526] dark:text-[#8FBC8F] text-xs font-semibold flex items-center gap-1.5"
-          >
-            <Download className="w-4 h-4" />
-            Export Excel
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingPartner(null);
-              setFormOpen(true);
-            }}
-            className="px-4 py-2 rounded-xl bg-[#3CB371] hover:bg-[#2E8B57] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
-          >
-            <Plus className="w-4 h-4" />
-            Add Partner
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportAllPartners}
+              className="px-3.5 py-2 rounded-xl border border-[#8FBC8F] bg-[#F0FFF0] hover:bg-[#E2F8E2] text-[#2E8B57] dark:bg-[#173526] dark:text-[#8FBC8F] text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Download className="w-4 h-4" />
+              Export Excel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingPartner(null);
+                setFormOpen(true);
+              }}
+              className="px-4 py-2 rounded-xl bg-[#3CB371] hover:bg-[#2E8B57] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+            >
+              <Plus className="w-4 h-4" />
+              Add Partner
+            </button>
+          </div>
+        </div>
+        <div className="pt-2 border-t border-[#8FBC8F]/25">
+          <PeriodFilterBar
+            periodMode={periodFilter.periodMode}
+            startDate={periodFilter.startDate}
+            endDate={periodFilter.endDate}
+            site={periodFilter.site}
+            showSite
+            onChange={(next) => setPeriodFilter(next)}
+          />
         </div>
       </div>
 

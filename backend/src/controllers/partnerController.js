@@ -14,7 +14,11 @@ const listPartnerOptions = asyncHandler(async (req, res) => {
 });
 
 const getPartner = asyncHandler(async (req, res) => {
-  const data = await partnerService.getPartnerById(req.params.id);
+  const data = await partnerService.getPartnerById(req.params.id, {
+    startDate: req.query.startDate || '',
+    endDate: req.query.endDate || '',
+    site: req.query.site || '',
+  });
   res.json({ success: true, data });
 });
 
@@ -48,6 +52,9 @@ const exportPartnersReport = asyncHandler(async (req, res) => {
   const file = await exportService.exportPartnersReport({
     search: req.query.search || '',
     status: req.query.status || 'active',
+    startDate: req.query.startDate || '',
+    endDate: req.query.endDate || '',
+    site: req.query.site || '',
   });
   res.setHeader('Content-Type', file.contentType);
   res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
@@ -55,7 +62,12 @@ const exportPartnersReport = asyncHandler(async (req, res) => {
 });
 
 const exportPartnerLedger = asyncHandler(async (req, res) => {
-  const file = await exportService.exportPartnerLedger({ partnerId: req.params.id });
+  const file = await exportService.exportPartnerLedger({
+    partnerId: req.params.id,
+    startDate: req.query.startDate || '',
+    endDate: req.query.endDate || '',
+    site: req.query.site || '',
+  });
   res.setHeader('Content-Type', file.contentType);
   res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
   res.send(file.buffer);

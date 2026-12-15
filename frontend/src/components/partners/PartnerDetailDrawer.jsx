@@ -15,6 +15,7 @@ import StatusBadge from '../common/StatusBadge';
 import LoadingSpinner from '../common/LoadingSpinner';
 import EmptyState from '../common/EmptyState';
 import PaymentMethodSelector from '../common/PaymentMethodSelector';
+import PeriodFilterBar from '../common/PeriodFilterBar';
 
 export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
   const { settings, getMasterOptions } = useSettings();
@@ -22,6 +23,12 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
   const paymentMethodOptions = getMasterOptions('PAYMENT_METHOD');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [periodFilter, setPeriodFilter] = useState({
+    periodMode: 'all',
+    startDate: '',
+    endDate: '',
+    site: '',
+  });
   const [transferForm, setTransferForm] = useState(null);
   const [savingTransfer, setSavingTransfer] = useState(false);
   const backdropPressRef = useRef(false);
@@ -39,11 +46,17 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
     if (!partnerId) return;
     setLoading(true);
     api
-      .get(`/partners/${partnerId}`)
+      .get(`/partners/${partnerId}`, {
+        params: {
+          ...(periodFilter.startDate ? { startDate: periodFilter.startDate } : {}),
+          ...(periodFilter.endDate ? { endDate: periodFilter.endDate } : {}),
+          ...(periodFilter.site ? { site: periodFilter.site } : {}),
+        },
+      })
       .then((res) => setData(res.data?.data || null))
       .catch((err) => toast.error(getApiErrorMessage(err, 'Failed to load partner breakdown.')))
       .finally(() => setLoading(false));
-  }, [partnerId, toast]);
+  }, [partnerId, periodFilter, toast]);
 
   useEffect(() => {
     setTransferForm(null);
@@ -121,7 +134,11 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
     try {
       await downloadAuthenticatedFile(
         `/partners/${partnerId}/export`,
-        {},
+        {
+          ...(periodFilter.startDate ? { startDate: periodFilter.startDate } : {}),
+          ...(periodFilter.endDate ? { endDate: periodFilter.endDate } : {}),
+          ...(periodFilter.site ? { site: periodFilter.site } : {}),
+        },
         `${partner?.partnerName || partner?.username || 'partner'}-ledger.xlsx`
       );
       toast.success('Partner ledger Excel exported.');
@@ -173,6 +190,18 @@ export default function PartnerDetailDrawer({ partnerId, onClose, onSettled }) {
               <X className="w-5 h-5" />
             </button>
           </div>
+        </div>
+
+        <div className="px-6 py-2.5 border-b border-[#8FBC8F]/25 bg-[#F0FFF0]/40 dark:bg-[#091510]">
+          <PeriodFilterBar
+            compact
+            periodMode={periodFilter.periodMode}
+            startDate={periodFilter.startDate}
+            endDate={periodFilter.endDate}
+            site={periodFilter.site}
+            showSite
+            onChange={(next) => setPeriodFilter(next)}
+          />
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
