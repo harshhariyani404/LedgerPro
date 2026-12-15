@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const MasterData = require('../models/MasterData');
 const Record = require('../models/Record');
 const Client = require('../models/Client');
@@ -122,27 +123,48 @@ async function ensurePartnersForActiveSites() {
 }
 
 let defaultsSyncedOnce = false;
+let defaultsSyncPromise = null;
+
+async function insertManyIgnoreDuplicates(docs) {
+  try {
+    await MasterData.insertMany(docs, { ordered: false });
+  } catch (err) {
+    if (err?.code !== 11000 && !err?.writeErrors) {
+      throw err;
+    }
+  }
+}
 
 async function ensureDefaultMasterData() {
-  const count = await MasterData.countDocuments();
-  if (count === 0) {
-    await MasterData.insertMany(INITIAL_MASTER_DATA, { ordered: false });
-    await ensurePartnersForActiveSites();
-    defaultsSyncedOnce = true;
-    return true;
+  if (defaultsSyncPromise) {
+    return defaultsSyncPromise;
   }
-  const paymentCount = await MasterData.countDocuments({ category: 'PAYMENT_METHOD' });
-  if (paymentCount === 0) {
-    const paymentDefaults = INITIAL_MASTER_DATA.filter((d) => d.category === 'PAYMENT_METHOD');
-    await MasterData.insertMany(paymentDefaults, { ordered: false });
-  }
-  await Promise.all([
-    backfillDefaultPaymentSubOptions(),
-    ensureAccountTypeDefaults(),
-    ensurePartnersForActiveSites(),
-  ]);
-  defaultsSyncedOnce = true;
-  return false;
+  defaultsSyncPromise = (async () => {
+    try {
+      const count = await MasterData.countDocuments();
+      if (count === 0) {
+        await insertManyIgnoreDuplicates(INITIAL_MASTER_DATA);
+        await ensurePartnersForActiveSites();
+        defaultsSyncedOnce = true;
+        return true;
+      }
+      const paymentCount = await MasterData.countDocuments({ category: 'PAYMENT_METHOD' });
+      if (paymentCount === 0) {
+        const paymentDefaults = INITIAL_MASTER_DATA.filter((d) => d.category === 'PAYMENT_METHOD');
+        await insertManyIgnoreDuplicates(paymentDefaults);
+      }
+      await Promise.all([
+        backfillDefaultPaymentSubOptions(),
+        ensureAccountTypeDefaults(),
+        ensurePartnersForActiveSites(),
+      ]);
+      defaultsSyncedOnce = true;
+      return false;
+    } finally {
+      defaultsSyncPromise = null;
+    }
+  })();
+  return defaultsSyncPromise;
 }
 
 async function listMasterData({ category, activeOnly = false } = {}) {
@@ -202,6 +224,9 @@ async function createMasterData(payload) {
 }
 
 async function updateMasterData(id, updates) {
+  if (!mongoose.isValidObjectId(id)) {
+    throw new AppError('Invalid master data ID.', 400);
+  }
   const existing = await MasterData.findById(id);
   if (!existing) {
     throw new AppError('Master data option not found.', 404);
@@ -234,6 +259,9 @@ async function updateMasterData(id, updates) {
 async function reorderMasterData(category, orderedIds) {
   if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
     throw new AppError('orderedIds array is required.', 400);
+  }
+  if (orderedIds.some((id) => !mongoose.isValidObjectId(id))) {
+    throw new AppError('Invalid master data ID in reorder list.', 400);
   }
   const bulkOps = orderedIds.map((id, idx) => ({
     updateOne: {
@@ -291,6 +319,9 @@ async function getMasterDataUsageCount(item) {
 }
 
 async function deleteMasterData(id) {
+  if (!mongoose.isValidObjectId(id)) {
+    throw new AppError('Invalid master data ID.', 400);
+  }
   const existing = await MasterData.findById(id);
   if (!existing) {
     throw new AppError('Master data option not found.', 404);

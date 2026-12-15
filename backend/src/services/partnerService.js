@@ -10,6 +10,7 @@ const { ensurePartnersForActiveSites } = require('./masterDataService');
 const { AppError } = require('../middleware/errorHandler');
 const { logActivity } = require('./activityLogService');
 const { getOrCreateSettings } = require('./settingsService');
+const { buildDateRangeFilter } = require('../utils/queryHelpers');
 const {
   computeAmountPayTake,
   computeRemainingRatio,
@@ -41,23 +42,7 @@ function getPartnerSplitFromRecord(record, partnerIdStr) {
 }
 
 function buildOptionalDateRange(field, startDate, endDate) {
-  if (!startDate && !endDate) return null;
-  const range = {};
-  if (startDate) {
-    const s = new Date(startDate);
-    if (!Number.isNaN(s.getTime())) {
-      s.setHours(0, 0, 0, 0);
-      range.$gte = s;
-    }
-  }
-  if (endDate) {
-    const e = new Date(endDate);
-    if (!Number.isNaN(e.getTime())) {
-      e.setHours(23, 59, 59, 999);
-      range.$lte = e;
-    }
-  }
-  return Object.keys(range).length > 0 ? { [field]: range } : null;
+  return buildDateRangeFilter(field, startDate, endDate);
 }
 
 async function listPartners({
@@ -582,6 +567,9 @@ async function createPartner(payload) {
 }
 
 async function updatePartner(id, payload) {
+  if (!mongoose.isValidObjectId(id)) {
+    throw new AppError('Invalid partner ID.', 400);
+  }
   const partner = await Partner.findOne({ _id: id, isDeleted: false });
   if (!partner) {
     throw new AppError('Partner not found.', 404);
@@ -604,6 +592,9 @@ async function updatePartner(id, payload) {
 }
 
 async function deleteOrArchivePartner(id, { mode = 'archive' } = {}) {
+  if (!mongoose.isValidObjectId(id)) {
+    throw new AppError('Invalid partner ID.', 400);
+  }
   const partner = await Partner.findOne({ _id: id, isDeleted: false });
   if (!partner) {
     throw new AppError('Partner not found.', 404);

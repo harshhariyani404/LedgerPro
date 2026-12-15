@@ -1,20 +1,12 @@
 const mongoose = require('mongoose');
 const Record = require('../models/Record');
+const { buildDateRangeFilter } = require('../utils/queryHelpers');
 
 function buildDateAndFilterMatch({ startDate, endDate, clientId, site, type, accountType, settlementStatus } = {}) {
   const match = { isDeleted: false };
-  if (startDate || endDate) {
-    match.startDate = {};
-    if (startDate) {
-      const s = new Date(startDate);
-      s.setHours(0, 0, 0, 0);
-      match.startDate.$gte = s;
-    }
-    if (endDate) {
-      const e = new Date(endDate);
-      e.setHours(23, 59, 59, 999);
-      match.startDate.$lte = e;
-    }
+  const dateRange = buildDateRangeFilter('startDate', startDate, endDate);
+  if (dateRange) {
+    Object.assign(match, dateRange);
   }
   if (clientId && mongoose.isValidObjectId(clientId)) {
     match.client = new mongoose.Types.ObjectId(clientId);

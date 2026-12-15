@@ -6,6 +6,7 @@ const { AppError } = require('../middleware/errorHandler');
 const { getOrCreateSettings } = require('./settingsService');
 const { logActivity } = require('./activityLogService');
 const { applyRounding, computeUplinePayTake } = require('./calculationEngine');
+const { buildDateRangeFilter } = require('../utils/queryHelpers');
 
 /** Resolve effective Upline % & amount for a record using site MasterData or remaining %. */
 function computeEffectiveRecordUpline(record, sitePercentMap, calculationConfig = {}) {
@@ -43,18 +44,9 @@ function computeEffectiveRecordUpline(record, sitePercentMap, calculationConfig 
 
 async function getUplineOverview({ startDate, endDate, site, status } = {}) {
   const match = { isDeleted: false, settlementStatus: { $ne: 'CANCELLED' } };
-  if (startDate || endDate) {
-    match.startDate = {};
-    if (startDate) {
-      const s = new Date(startDate);
-      s.setHours(0, 0, 0, 0);
-      match.startDate.$gte = s;
-    }
-    if (endDate) {
-      const e = new Date(endDate);
-      e.setHours(23, 59, 59, 999);
-      match.startDate.$lte = e;
-    }
+  const dateRange = buildDateRangeFilter('startDate', startDate, endDate);
+  if (dateRange) {
+    Object.assign(match, dateRange);
   }
   if (site) match.site = site;
   if (status === 'PENDING' || status === 'SETTLED') {

@@ -12,6 +12,20 @@ const dbState = {
 
 mongoose.set('strictQuery', true);
 
+function formatMongoError(err) {
+  const raw = err?.message || 'MongoDB connection error';
+  if (/tlsv1 alert|ssl3_read_bytes|SSL routines/i.test(raw)) {
+    return `${raw} — Check MongoDB Atlas Network Access (IP Whitelist) or internet/firewall TLS access.`;
+  }
+  if (/ECONNREFUSED/i.test(raw)) {
+    return `${raw} — Local MongoDB service does not appear to be running.`;
+  }
+  if (/authentication failed|bad auth/i.test(raw)) {
+    return `${raw} — Verify MongoDB username, password, and database permissions.`;
+  }
+  return raw;
+}
+
 function attachListeners() {
   if (mongoose.connection.listenerCount('connected') > 0) return;
 
@@ -32,7 +46,7 @@ function attachListeners() {
   mongoose.connection.on('error', (err) => {
     dbState.connected = false;
     dbState.connecting = false;
-    dbState.lastError = err ? err.message : 'MongoDB connection error';
+    dbState.lastError = formatMongoError(err);
   });
 }
 
@@ -42,7 +56,7 @@ async function connectDatabase(customUri) {
   const uri = customUri || env.mongodbUri;
   attachListeners();
 
-  if (mongoose.connection.readyState === 1) {
+  if (!customUri && mongoose.connection.readyState === 1) {
     dbState.connected = true;
     return getDatabaseStatus();
   }
@@ -58,6 +72,7 @@ async function connectDatabase(customUri) {
         maxPoolSize: 10,
         serverSelectionTimeoutMS: 15000,
         socketTimeoutMS: 45000,
+        family: 4,
       });
       dbState.connected = true;
       dbState.connecting = false;
@@ -68,7 +83,7 @@ async function connectDatabase(customUri) {
     } catch (err) {
       dbState.connected = false;
       dbState.connecting = false;
-      dbState.lastError = err ? err.message : 'Failed to connect to MongoDB';
+      dbState.lastError = formatMongoError(err);
     } finally {
       connectPromise = null;
     }

@@ -409,14 +409,26 @@ async function computeAndSaveWeeklyReport(dateOrWeekKey, { site = '', persist = 
     return payload;
   }
 
-  const doc = await WeeklyReport.findOneAndUpdate(
-    { weekKey },
-    { $set: payload },
-    { upsert: true, new: true }
-  ).lean();
-
-  return doc;
+  try {
+    const doc = await WeeklyReport.findOneAndUpdate(
+      { weekKey },
+      { $set: payload },
+      { upsert: true, new: true }
+    ).lean();
+    return doc;
+  } catch (err) {
+    if (err?.code === 11000) {
+      return WeeklyReport.findOneAndUpdate(
+        { weekKey },
+        { $set: payload },
+        { new: true }
+      ).lean();
+    }
+    throw err;
+  }
 }
+
+let activeAllSitesSyncPromise = null;
 
 /**
  * Finds all Monday-to-Monday weeks that have any Record, Settlement, or PartnerTransfer
@@ -424,39 +436,52 @@ async function computeAndSaveWeeklyReport(dateOrWeekKey, { site = '', persist = 
  */
 async function syncAllWeeklyReports({ site = '' } = {}) {
   const cleanSite = String(site || '').trim();
-  const [recDates, setDates, trDates] = await Promise.all([
-    Record.find({ isDeleted: false, ...(cleanSite ? { site: cleanSite } : {}) })
-      .select('startDate')
-      .lean(),
-    Settlement.find({ newStatus: { $ne: 'CANCELLED' } })
-      .select('settlementDate')
-      .lean(),
-    PartnerTransfer.find({ isDeleted: false }).select('transferDate').lean(),
-  ]);
+  if (!cleanSite && activeAllSitesSyncPromise) {
+    return activeAllSitesSyncPromise;
+  }
+  const runSync = (async () => {
+    const [recDates, setDates, trDates] = await Promise.all([
+      Record.find({ isDeleted: false, ...(cleanSite ? { site: cleanSite } : {}) })
+        .select('startDate')
+        .lean(),
+      Settlement.find({ newStatus: { $ne: 'CANCELLED' } })
+        .select('settlementDate')
+        .lean(),
+      PartnerTransfer.find({ isDeleted: false }).select('transferDate').lean(),
+    ]);
 
-  const weekMap = new Map();
-  const addDate = (d) => {
-    if (!d) return;
-    const { weekKey, weekStartDate } = resolveMondayWeekBounds(d);
-    if (!weekMap.has(weekKey)) weekMap.set(weekKey, weekStartDate);
-  };
+    const weekMap = new Map();
+    const addDate = (d) => {
+      if (!d) return;
+      const { weekKey, weekStartDate } = resolveMondayWeekBounds(d);
+      if (!weekMap.has(weekKey)) weekMap.set(weekKey, weekStartDate);
+    };
 
-  addDate(new Date()); // always include current week
-  recDates.forEach((r) => addDate(r.startDate));
+    addDate(new Date()); // always include current week
+    recDates.forEach((r) => addDate(r.startDate));
+    if (!cleanSite) {
+      setDates.forEach((s) => addDate(s.settlementDate));
+      trDates.forEach((t) => addDate(t.transferDate));
+    }
+
+    const results = [];
+    for (const [, weekStartDate] of weekMap.entries()) {
+      const doc = await computeAndSaveWeeklyReport(weekStartDate, {
+        site: cleanSite,
+        persist: !cleanSite,
+      });
+      results.push(doc);
+    }
+    return results.sort((a, b) => new Date(b.weekStartDate) - new Date(a.weekStartDate));
+  })();
+
   if (!cleanSite) {
-    setDates.forEach((s) => addDate(s.settlementDate));
-    trDates.forEach((t) => addDate(t.transferDate));
-  }
-
-  const results = [];
-  for (const [, weekStartDate] of weekMap.entries()) {
-    const doc = await computeAndSaveWeeklyReport(weekStartDate, {
-      site: cleanSite,
-      persist: !cleanSite,
+    activeAllSitesSyncPromise = runSync.finally(() => {
+      activeAllSitesSyncPromise = null;
     });
-    results.push(doc);
+    return activeAllSitesSyncPromise;
   }
-  return results.sort((a, b) => new Date(b.weekStartDate) - new Date(a.weekStartDate));
+  return runSync;
 }
 
 async function listWeeklyReports({ autoSync = true, site = '' } = {}) {

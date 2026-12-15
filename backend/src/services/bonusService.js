@@ -4,6 +4,7 @@ const Partner = require('../models/Partner');
 const Client = require('../models/Client');
 const { AppError } = require('../middleware/errorHandler');
 const { logActivity } = require('./activityLogService');
+const { buildDateRangeFilter } = require('../utils/queryHelpers');
 
 function escapeRegex(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -70,18 +71,9 @@ async function listBonuses({
   if (clientId && mongoose.isValidObjectId(clientId)) {
     query.client = new mongoose.Types.ObjectId(clientId);
   }
-  if (startDate || endDate) {
-    query.bonusDate = {};
-    if (startDate) {
-      const s = new Date(startDate);
-      s.setHours(0, 0, 0, 0);
-      query.bonusDate.$gte = s;
-    }
-    if (endDate) {
-      const e = new Date(endDate);
-      e.setHours(23, 59, 59, 999);
-      query.bonusDate.$lte = e;
-    }
+  const dateRange = buildDateRangeFilter('bonusDate', startDate, endDate);
+  if (dateRange) {
+    Object.assign(query, dateRange);
   }
   if (search) {
     const rx = new RegExp(escapeRegex(search.trim()), 'i');

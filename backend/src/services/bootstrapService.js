@@ -20,17 +20,29 @@ const DEFAULT_MASTER_DATA = [
 ];
 
 async function ensureDefaultSettings() {
-  let settings = await ApplicationSettings.findOne({ key: 'default' });
-  if (!settings) {
-    settings = await ApplicationSettings.create({ key: 'default' });
+  try {
+    return await ApplicationSettings.findOneAndUpdate(
+      { key: 'default' },
+      { $setOnInsert: { key: 'default' } },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+  } catch (err) {
+    if (err?.code === 11000) {
+      const existing = await ApplicationSettings.findOne({ key: 'default' });
+      if (existing) return existing;
+    }
+    throw err;
   }
-  return settings;
 }
 
 async function ensureDefaultMasterData() {
   const existingCount = await MasterData.countDocuments();
   if (existingCount === 0) {
-    await MasterData.insertMany(DEFAULT_MASTER_DATA);
+    try {
+      await MasterData.insertMany(DEFAULT_MASTER_DATA, { ordered: false });
+    } catch (err) {
+      if (err?.code !== 11000 && !err?.writeErrors) throw err;
+    }
   }
 }
 

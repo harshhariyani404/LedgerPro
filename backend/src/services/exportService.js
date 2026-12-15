@@ -9,6 +9,7 @@ const { getClientById, listClients } = require('./clientService');
 const { getPartnerById, listPartners } = require('./partnerService');
 const { getOrCreateSettings } = require('./settingsService');
 const { logActivity } = require('./activityLogService');
+const { buildDateRangeFilter, toObjectIdOrNull } = require('../utils/queryHelpers');
 
 function formatDateValue(dateVal, format = 'DD/MM/YYYY') {
   if (!dateVal) return '';
@@ -978,18 +979,9 @@ async function exportClientsReport({
   const clientIds = clients.map((c) => c._id);
   const recordFilter = { isDeleted: false, client: { $in: clientIds } };
   if (site) recordFilter.site = site;
-  if (startDate || endDate) {
-    recordFilter.startDate = {};
-    if (startDate) {
-      const s = new Date(startDate);
-      s.setHours(0, 0, 0, 0);
-      recordFilter.startDate.$gte = s;
-    }
-    if (endDate) {
-      const e = new Date(endDate);
-      e.setHours(23, 59, 59, 999);
-      recordFilter.startDate.$lte = e;
-    }
+  const clientsRecDateRange = buildDateRangeFilter('startDate', startDate, endDate);
+  if (clientsRecDateRange) {
+    Object.assign(recordFilter, clientsRecDateRange);
   }
   const allRecords = clientIds.length
     ? await Record.find(recordFilter).sort({ startDate: -1, _id: -1 }).lean()
@@ -1145,19 +1137,11 @@ async function exportClientsReport({
 }
 
 async function exportPartnerLedger({ partnerId, startDate = '', endDate = '', site = '' }) {
-  const setFilter = { 'partnerPayouts.partner': partnerId };
-  if (startDate || endDate) {
-    setFilter.settlementDate = {};
-    if (startDate) {
-      const s = new Date(startDate);
-      s.setHours(0, 0, 0, 0);
-      setFilter.settlementDate.$gte = s;
-    }
-    if (endDate) {
-      const e = new Date(endDate);
-      e.setHours(23, 59, 59, 999);
-      setFilter.settlementDate.$lte = e;
-    }
+  const partnerObjId = toObjectIdOrNull(partnerId);
+  const setFilter = partnerObjId ? { 'partnerPayouts.partner': partnerObjId } : { _id: null };
+  const setDateRange = buildDateRangeFilter('settlementDate', startDate, endDate);
+  if (setDateRange) {
+    Object.assign(setFilter, setDateRange);
   }
   const [settings, detail, rawPartnerSettlements] = await Promise.all([
     getOrCreateSettings(),
@@ -1509,18 +1493,9 @@ async function exportPartnersReport({ search = '', status = 'active', startDate 
     $or: [{ partner: { $in: partnerIds } }, { 'partnerSplits.partner': { $in: partnerIds } }],
   };
   if (site) recordFilter.site = site;
-  if (startDate || endDate) {
-    recordFilter.startDate = {};
-    if (startDate) {
-      const s = new Date(startDate);
-      s.setHours(0, 0, 0, 0);
-      recordFilter.startDate.$gte = s;
-    }
-    if (endDate) {
-      const e = new Date(endDate);
-      e.setHours(23, 59, 59, 999);
-      recordFilter.startDate.$lte = e;
-    }
+  const partnerRecDateRange = buildDateRangeFilter('startDate', startDate, endDate);
+  if (partnerRecDateRange) {
+    Object.assign(recordFilter, partnerRecDateRange);
   }
   const allRecords = partnerIds.length
     ? await Record.find(recordFilter).sort({ startDate: -1, _id: -1 }).lean()

@@ -9,6 +9,11 @@ const { buildRecordFilter } = require('./recordService');
 const { logActivity } = require('./activityLogService');
 const { getOrCreateSettings } = require('./settingsService');
 const {
+  buildDateRangeFilter,
+  toObjectIdOrNull,
+  normalizePaymentFormat,
+} = require('../utils/queryHelpers');
+const {
   calculateRecordAmounts,
   computeRecordPayTake,
   computeAmountPayTake,
@@ -284,6 +289,7 @@ async function updateSettlementStatus(recordId, payload) {
 
     const recalc = calculateRecordAmounts(
       {
+        isDirectDeposit: Boolean(record.isDirectDeposit),
         totalCredit: record.totalCredit,
         availablePoints: record.availablePoints,
         deposit: record.deposit || 0,
@@ -325,8 +331,11 @@ async function updateSettlementStatus(recordId, payload) {
 
   record.settlementStatus = finalNextStatus;
   record.settledAmount = finalSettledOnRecord;
-  record.paymentFormat = payload.paymentFormat !== undefined ? payload.paymentFormat : record.paymentFormat;
-  record.paymentMethod = payload.paymentMethod !== undefined ? payload.paymentMethod.trim() : record.paymentMethod;
+  record.paymentFormat = normalizePaymentFormat(
+    payload.paymentFormat !== undefined ? payload.paymentFormat : record.paymentFormat
+  );
+  record.paymentMethod =
+    payload.paymentMethod !== undefined ? String(payload.paymentMethod || '').trim() : record.paymentMethod;
   if (handledByDoc !== undefined) {
     record.handledByPartner = handledByDoc ? handledByDoc._id : null;
     record.handledByPartnerName = handledByDoc ? handledByDoc.partnerName : '';
@@ -356,13 +365,13 @@ async function updateSettlementStatus(recordId, payload) {
     userGetsAmount: payout.userGetsAmount || 0,
     partnersTotalGetsAmount: payout.partnersTotalGetsAmount || 0,
     partnerPayouts: (payout.partnerPayouts || []).map((pp) => ({
-      partner: pp.partnerId || null,
+      partner: toObjectIdOrNull(pp.partnerId),
       partnerName: pp.partnerName || '',
       sharePercentage: pp.sharePercentage || 0,
       amount: pp.amount || 0,
       role: pp.role || 'PARTNER_GETS',
     })),
-    paymentFormat: record.paymentFormat || '',
+    paymentFormat: normalizePaymentFormat(record.paymentFormat),
     paymentMethod: record.paymentMethod || '',
     handledByPartner: record.handledByPartner || null,
     handledByPartnerName: record.handledByPartnerName || '',
@@ -404,14 +413,9 @@ async function getSettlementHistory(query = {}) {
   if (query.status) {
     filter.newStatus = query.status;
   }
-  if (query.startDate || query.endDate) {
-    filter.settlementDate = {};
-    if (query.startDate) filter.settlementDate.$gte = new Date(query.startDate);
-    if (query.endDate) {
-      const end = new Date(query.endDate);
-      end.setHours(23, 59, 59, 999);
-      filter.settlementDate.$lte = end;
-    }
+  const setHistoryRange = buildDateRangeFilter('settlementDate', query.startDate, query.endDate);
+  if (setHistoryRange) {
+    Object.assign(filter, setHistoryRange);
   }
 
   const pageNum = Math.max(1, Number(query.page) || 1);
@@ -563,14 +567,13 @@ async function getSettlementOverview(query = {}) {
   const convention = settings?.calculationConfig?.payTakeConvention || 'POSITIVE_PAY_TO_CLIENT';
 
   const settlementMatch = { newStatus: { $ne: 'CANCELLED' } };
-  if (query.startDate || query.endDate) {
-    settlementMatch.settlementDate = {};
-    if (query.startDate) settlementMatch.settlementDate.$gte = new Date(query.startDate);
-    if (query.endDate) {
-      const end = new Date(query.endDate);
-      end.setHours(23, 59, 59, 999);
-      settlementMatch.settlementDate.$lte = end;
-    }
+  const clientObjId = toObjectIdOrNull(query.clientId);
+  if (clientObjId) {
+    settlementMatch.client = clientObjId;
+  }
+  const overviewDateRange = buildDateRangeFilter('settlementDate', query.startDate, query.endDate);
+  if (overviewDateRange) {
+    Object.assign(settlementMatch, overviewDateRange);
   }
 
   const [
@@ -962,7 +965,7 @@ async function createDirectSettlement(payload) {
       remark: 'SETTLE',
       settlementStatus: 'SETTLED',
       settledAmount: remainingToApply,
-      paymentFormat: payload.paymentFormat || 'MONEY',
+      paymentFormat: normalizePaymentFormat(payload.paymentFormat || 'MONEY'),
       paymentMethod: (payload.paymentMethod || '').trim(),
       handledByPartner: handledByDoc ? handledByDoc._id : null,
       handledByPartnerName: handledByDoc ? handledByDoc.partnerName : '',
@@ -999,13 +1002,13 @@ async function createDirectSettlement(payload) {
       userGetsAmount: directPayout.userGetsAmount || 0,
       partnersTotalGetsAmount: directPayout.partnersTotalGetsAmount || 0,
       partnerPayouts: (directPayout.partnerPayouts || []).map((pp) => ({
-        partner: pp.partnerId || null,
+        partner: toObjectIdOrNull(pp.partnerId),
         partnerName: pp.partnerName || '',
         sharePercentage: pp.sharePercentage || 0,
         amount: pp.amount || 0,
         role: pp.role || 'PARTNER_GETS',
       })),
-      paymentFormat: createdRecord.paymentFormat,
+      paymentFormat: normalizePaymentFormat(createdRecord.paymentFormat),
       paymentMethod: createdRecord.paymentMethod,
       handledByPartner: createdRecord.handledByPartner,
       handledByPartnerName: createdRecord.handledByPartnerName,

@@ -16,6 +16,7 @@ const {
 } = require('./calculationEngine');
 const { getOrCreateSettings } = require('./settingsService');
 const { logActivity } = require('./activityLogService');
+const { buildDateRangeFilter } = require('../utils/queryHelpers');
 
 function escapeRegex(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -37,18 +38,9 @@ function buildRecordFilter(filters = {}) {
     ];
   }
 
-  if (filters.startDate || filters.endDate) {
-    query.startDate = {};
-    if (filters.startDate) {
-      const start = new Date(filters.startDate);
-      start.setHours(0, 0, 0, 0);
-      query.startDate.$gte = start;
-    }
-    if (filters.endDate) {
-      const end = new Date(filters.endDate);
-      end.setHours(23, 59, 59, 999);
-      query.startDate.$lte = end;
-    }
+  const dateRange = buildDateRangeFilter('startDate', filters.startDate, filters.endDate);
+  if (dateRange) {
+    Object.assign(query, dateRange);
   }
 
   if (filters.clientId && mongoose.isValidObjectId(filters.clientId)) {
@@ -522,6 +514,9 @@ async function updateRecord(id, payload) {
 
   let clientDoc = null;
   if (payload.clientId) {
+    if (!mongoose.isValidObjectId(payload.clientId)) {
+      throw new AppError('Invalid client selected.', 400);
+    }
     clientDoc = await Client.findOne({ _id: payload.clientId, isDeleted: false });
   } else if (payload.username) {
     clientDoc = await Client.findOne({

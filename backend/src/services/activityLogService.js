@@ -1,4 +1,5 @@
 const ActivityLog = require('../models/ActivityLog');
+const { buildDateRangeFilter } = require('../utils/queryHelpers');
 
 async function logActivity({
   action,
@@ -42,14 +43,9 @@ async function listActivityLogs({
   if (search) {
     query.summary = { $regex: String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
   }
-  if (startDate || endDate) {
-    query.createdAt = {};
-    if (startDate) query.createdAt.$gte = new Date(startDate);
-    if (endDate) {
-      const end = new Date(endDate);
-      end.setHours(23, 59, 59, 999);
-      query.createdAt.$lte = end;
-    }
+  const dateRange = buildDateRangeFilter('createdAt', startDate, endDate);
+  if (dateRange) {
+    Object.assign(query, dateRange);
   }
 
   const safePage = Math.max(1, Number(page) || 1);

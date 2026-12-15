@@ -6,22 +6,14 @@ const ActivityLog = require('../models/ActivityLog');
 const Settlement = require('../models/Settlement');
 const { getOrCreateSettings } = require('./settingsService');
 const { computeRecordPayTake } = require('./calculationEngine');
+const { buildDateRangeFilter } = require('../utils/queryHelpers');
 
 async function getDashboardData({ startDate, endDate, clientId, site } = {}) {
   const match = { isDeleted: false };
 
-  if (startDate || endDate) {
-    match.startDate = {};
-    if (startDate) {
-      const s = new Date(startDate);
-      s.setHours(0, 0, 0, 0);
-      match.startDate.$gte = s;
-    }
-    if (endDate) {
-      const e = new Date(endDate);
-      e.setHours(23, 59, 59, 999);
-      match.startDate.$lte = e;
-    }
+  const dateRange = buildDateRangeFilter('startDate', startDate, endDate);
+  if (dateRange) {
+    Object.assign(match, dateRange);
   }
   if (clientId && mongoose.isValidObjectId(clientId)) {
     match.client = new mongoose.Types.ObjectId(clientId);

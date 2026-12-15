@@ -1,5 +1,5 @@
 const express = require('express');
-const { getDatabaseStatus, connectDatabase } = require('../config/db');
+const { getDatabaseStatus, reconnectDatabase } = require('../config/db');
 
 const authRoutes = require('./authRoutes');
 const dashboardRoutes = require('./dashboardRoutes');
@@ -28,7 +28,7 @@ router.get('/health', (_req, res) => {
 });
 
 router.post('/health/reconnect', async (_req, res) => {
-  const db = await connectDatabase();
+  const db = await reconnectDatabase();
   res.json({ success: db.connected, database: db });
 });
 

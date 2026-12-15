@@ -8,6 +8,7 @@ const ActivityLog = require('../models/ActivityLog');
 const { AppError } = require('../middleware/errorHandler');
 const { logActivity } = require('./activityLogService');
 const { getOrCreateSettings } = require('./settingsService');
+const { buildDateRangeFilter } = require('../utils/queryHelpers');
 const {
   computeRecordPayTake,
   computeAmountPayTake,
@@ -350,23 +351,7 @@ function normalizeClientPartnersOutput(clientDoc) {
 }
 
 function buildOptionalDateRange(field, startDate, endDate) {
-  if (!startDate && !endDate) return null;
-  const range = {};
-  if (startDate) {
-    const s = new Date(startDate);
-    if (!Number.isNaN(s.getTime())) {
-      s.setHours(0, 0, 0, 0);
-      range.$gte = s;
-    }
-  }
-  if (endDate) {
-    const e = new Date(endDate);
-    if (!Number.isNaN(e.getTime())) {
-      e.setHours(23, 59, 59, 999);
-      range.$lte = e;
-    }
-  }
-  return Object.keys(range).length > 0 ? { [field]: range } : null;
+  return buildDateRangeFilter(field, startDate, endDate);
 }
 
 async function listClients({
@@ -837,10 +822,16 @@ async function getClientById(id, { startDate = '', endDate = '', site = '' } = {
     const partnerIdsForLogs = new Set();
     for (const log of activityLogs) {
       for (const entry of [...(log.previousValues?.partners || []), ...(log.newValues?.partners || [])]) {
-        if (entry?.partner) partnerIdsForLogs.add(String(entry.partner));
+        if (entry?.partner && mongoose.isValidObjectId(String(entry.partner))) {
+          partnerIdsForLogs.add(String(entry.partner));
+        }
       }
-      if (log.previousValues?.partner) partnerIdsForLogs.add(String(log.previousValues.partner));
-      if (log.newValues?.partner) partnerIdsForLogs.add(String(log.newValues.partner));
+      if (log.previousValues?.partner && mongoose.isValidObjectId(String(log.previousValues.partner))) {
+        partnerIdsForLogs.add(String(log.previousValues.partner));
+      }
+      if (log.newValues?.partner && mongoose.isValidObjectId(String(log.newValues.partner))) {
+        partnerIdsForLogs.add(String(log.newValues.partner));
+      }
     }
     const logPartnerDocs = partnerIdsForLogs.size
       ? await Partner.find({ _id: { $in: Array.from(partnerIdsForLogs) } }).select('partnerName').lean()
@@ -953,6 +944,9 @@ async function createClient(payload) {
 }
 
 async function updateClient(id, payload) {
+  if (!mongoose.isValidObjectId(id)) {
+    throw new AppError('Invalid client ID.', 400);
+  }
   const client = await Client.findOne({ _id: id, isDeleted: false });
   if (!client) {
     throw new AppError('Client not found.', 404);
@@ -1027,6 +1021,9 @@ async function updateClientStatus(id, status) {
 }
 
 async function deleteOrArchiveClient(id, { mode = 'archive' } = {}) {
+  if (!mongoose.isValidObjectId(id)) {
+    throw new AppError('Invalid client ID.', 400);
+  }
   const client = await Client.findOne({ _id: id, isDeleted: false });
   if (!client) {
     throw new AppError('Client not found.', 404);
